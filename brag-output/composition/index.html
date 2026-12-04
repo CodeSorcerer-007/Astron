@@ -1,0 +1,287 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[
+    {"id":"color-ground","type":"color","label":"Background","default":"#060913"},
+    {"id":"color-surface","type":"color","label":"Card Surface","default":"#0D1424"},
+    {"id":"color-accent","type":"color","label":"Accent","default":"#60A5FA"},
+    {"id":"color-verified","type":"color","label":"Verified Green","default":"#34D399"},
+    {"id":"color-ink","type":"color","label":"Primary Text","default":"#F8FAFC"},
+    {"id":"font-display","type":"string","label":"Display Font","default":"Inter"}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <script src="assets/music/audio-window.js"></script>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--color-ground, #060913);
+        color: var(--color-ink, #F8FAFC);
+        font-family: "Inter", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--color-ground, #060913);
+      }
+      #bg-stage {
+        position: absolute;
+        inset: 0;
+        background: #060913;
+        overflow: hidden;
+        z-index: 0;
+      }
+      .glow-cobalt {
+        position: absolute;
+        width: 1100px;
+        height: 1100px;
+        left: 180px;
+        top: -220px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(37, 99, 235, 0.22) 0%, rgba(37, 99, 235, 0) 68%);
+      }
+      .glow-violet {
+        position: absolute;
+        width: 960px;
+        height: 960px;
+        right: 80px;
+        bottom: -240px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(124, 58, 237, 0.16) 0%, rgba(124, 58, 237, 0) 68%);
+      }
+      #stars-layer {
+        position: absolute;
+        inset: 0;
+        width: 1920px;
+        height: 1080px;
+        opacity: 0.72;
+      }
+      .scene-host {
+        position: absolute;
+        inset: 0;
+        width: 1920px;
+        height: 1080px;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="20"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div id="bg-stage" data-layout-ignore="true">
+        <div id="glow-a" class="glow-cobalt"></div>
+        <div id="glow-b" class="glow-violet"></div>
+        <svg id="stars-layer" viewBox="0 0 1920 1080" aria-hidden="true">
+          <g stroke="#3B82F6" stroke-opacity="0.16" stroke-width="1.2">
+            <line x1="190" y1="140" x2="360" y2="230" />
+            <line x1="360" y1="230" x2="540" y2="170" />
+            <line x1="1420" y1="180" x2="1620" y2="270" />
+            <line x1="1620" y1="270" x2="1760" y2="150" />
+            <line x1="250" y1="860" x2="430" y2="930" />
+            <line x1="1480" y1="880" x2="1680" y2="810" />
+          </g>
+          <g fill="#BFDBFE">
+            <circle cx="190" cy="140" r="2.5" opacity="0.7" />
+            <circle cx="360" cy="230" r="2.0" opacity="0.5" />
+            <circle cx="540" cy="170" r="3.0" opacity="0.8" />
+            <circle cx="880" cy="95" r="2.0" opacity="0.6" />
+            <circle cx="1180" cy="120" r="2.5" opacity="0.7" />
+            <circle cx="1420" cy="180" r="2.0" opacity="0.6" />
+            <circle cx="1620" cy="270" r="3.0" opacity="0.8" />
+            <circle cx="1760" cy="150" r="2.0" opacity="0.5" />
+            <circle cx="120" cy="520" r="2.0" opacity="0.6" />
+            <circle cx="1810" cy="560" r="2.5" opacity="0.7" />
+            <circle cx="250" cy="860" r="2.5" opacity="0.7" />
+            <circle cx="430" cy="930" r="2.0" opacity="0.5" />
+            <circle cx="960" cy="980" r="2.2" opacity="0.6" />
+            <circle cx="1480" cy="880" r="2.6" opacity="0.8" />
+            <circle cx="1680" cy="810" r="2.0" opacity="0.5" />
+            <circle cx="710" cy="940" r="1.8" opacity="0.5" />
+          </g>
+        </svg>
+      </div>
+
+      <div
+        id="scene-1-hook"
+        class="clip scene-host"
+        data-composition-id="scene-1-hook"
+        data-composition-src="compositions/scene-1-hook.html"
+        data-track-kind="graphics"
+        data-track-index="1"
+        data-start="0"
+        data-duration="2.75"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 1;"
+      ></div>
+
+      <div
+        id="scene-2-reveal"
+        class="clip scene-host"
+        data-composition-id="scene-2-reveal"
+        data-composition-src="compositions/scene-2-reveal.html"
+        data-track-kind="graphics"
+        data-track-index="2"
+        data-start="2.7"
+        data-duration="4.3"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 2;"
+      ></div>
+
+      <div
+        id="scene-3-flow"
+        class="clip scene-host"
+        data-composition-id="scene-3-flow"
+        data-composition-src="compositions/scene-3-flow.html"
+        data-track-kind="graphics"
+        data-track-index="1"
+        data-start="6.95"
+        data-duration="5.15"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 3;"
+      ></div>
+
+      <div
+        id="scene-4-transports"
+        class="clip scene-host"
+        data-composition-id="scene-4-transports"
+        data-composition-src="compositions/scene-4-transports.html"
+        data-track-kind="graphics"
+        data-track-index="2"
+        data-start="12"
+        data-duration="4.45"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 4;"
+      ></div>
+
+      <div
+        id="scene-5-outro"
+        class="clip scene-host"
+        data-composition-id="scene-5-outro"
+        data-composition-src="compositions/scene-5-outro.html"
+        data-track-kind="graphics"
+        data-track-index="1"
+        data-start="16.35"
+        data-duration="3.65"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 5;"
+      ></div>
+
+      <audio
+        id="bg-music"
+        data-start="0"
+        data-duration="20"
+        data-track-index="10"
+        data-volume="0.32"
+        data-fade-in="0.8"
+        data-fade-out="1.4"
+        src="assets/music/happy-beats-business-moves-vol-12-by-ende-dot-app.mp3"
+      ></audio>
+      <audio
+        id="sfx-glitch"
+        data-start="0.2"
+        data-duration="0.03"
+        data-track-index="11"
+        data-volume="0.55"
+        src="assets/sfx/interface/glitch_002.ogg"
+      ></audio>
+      <audio
+        id="sfx-reveal"
+        data-start="2.72"
+        data-duration="0.19"
+        data-track-index="12"
+        data-volume="0.68"
+        src="assets/sfx/impact/impactSoft_medium_001.ogg"
+      ></audio>
+      <audio
+        id="sfx-cards-reveal"
+        data-start="3.75"
+        data-duration="0.11"
+        data-track-index="13"
+        data-volume="0.60"
+        src="assets/sfx/interface/drop_001.ogg"
+      ></audio>
+      <audio
+        id="sfx-click-apk"
+        data-start="7.45"
+        data-duration="0.01"
+        data-track-index="14"
+        data-volume="0.68"
+        src="assets/sfx/interface/click_003.ogg"
+      ></audio>
+      <audio
+        id="sfx-switch-hce"
+        data-start="8.7"
+        data-duration="0.5"
+        data-track-index="15"
+        data-volume="0.68"
+        src="assets/sfx/interface/switch_007.ogg"
+      ></audio>
+      <audio
+        id="sfx-matrix"
+        data-start="12.55"
+        data-duration="0.6"
+        data-track-index="16"
+        data-volume="0.62"
+        src="assets/sfx/casino/card-slide-1.ogg"
+      ></audio>
+      <audio
+        id="sfx-matrix-2"
+        data-start="13.11"
+        data-duration="0.11"
+        data-track-index="17"
+        data-volume="0.58"
+        src="assets/sfx/interface/drop_001.ogg"
+      ></audio>
+      <audio
+        id="sfx-bell-seal"
+        data-start="16.4"
+        data-duration="1.0"
+        data-track-index="18"
+        data-volume="0.72"
+        src="assets/sfx/impact/impactBell_heavy_000.ogg"
+      ></audio>
+      <audio
+        id="sfx-bell-lockup"
+        data-start="17.47"
+        data-duration="0.66"
+        data-track-index="19"
+        data-volume="0.65"
+        src="assets/sfx/impact/impactBell_heavy_003.ogg"
+      ></audio>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#glow-a", { x: -40, y: -20, opacity: 0.85 }, { x: 80, y: 40, opacity: 1, duration: 20, ease: "sine.inOut" }, 0);
+      tl.fromTo("#glow-b", { x: 30, y: 20, opacity: 0.75 }, { x: -70, y: -30, opacity: 1, duration: 20, ease: "sine.inOut" }, 0);
+      tl.fromTo("#stars-layer", { opacity: 0.65 }, { opacity: 0.92, duration: 20, ease: "none" }, 0);
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

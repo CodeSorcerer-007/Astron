@@ -122,6 +122,7 @@ Web Drop allows any modern browser on iOS, macOS, Windows, Linux, or Android to 
 - **Port**: `8080` (auto-selected `8080` – `8095`)
 - **Endpoints**:
   - `GET /`: Serves the embedded dark-mode HTML5/CSS3/JS Web Drop Client.
+  - `GET /logo.png`: Serves `res/drawable-nodpi/astron_logo.png` cleanly without DPI scaling.
   - `GET /api/manifest`: Returns JSON manifest of files shared by the host.
   - `GET /download?id={itemId}`: Streams requested file with `Content-Disposition: attachment` and `Accept-Ranges: bytes` for browser-native parallel downloading.
   - `POST /upload`: Accepts standard `multipart/form-data` uploads directly from browser drag-and-drop into `Downloads/Astron/`.
@@ -154,8 +155,8 @@ Where:
 - `frameIndex`: 0-indexed integer of the current packet.
 - `totalFrames`: Total number of packets required to reconstruct the file.
 - `crc32`: Long decimal CRC32 checksum of the decoded binary payload chunk.
-- `base64Payload`: Standard Base64 encoded payload chunk.
-- `encodedFileName` / `fileSha256`: Optional Base64-encoded filename and lowercase SHA-256 digest attached to frame `0` for end-to-end reconstruction verification.
+- `base64Payload`: Standard RFC 4648 Base64 encoded payload chunk (pure-Kotlin `Base64Compat` for `API 24+` and JVM parity).
+- `encodedFileName` / `fileSha256`: Optional RFC 4648 Base64-encoded filename and lowercase SHA-256 digest attached to frame `0` for end-to-end reconstruction verification.
 
 ### 4.3 Sparse Reconstruction & Missing Frame Diagnostics
 1. Receiver camera scans QR frames at 12–25 FPS.

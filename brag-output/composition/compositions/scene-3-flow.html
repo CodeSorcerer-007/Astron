@@ -1,0 +1,312 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", sans-serif;
+    }
+    .s3-wrap {
+      width: 1580px;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+      position: relative;
+    }
+    .s3-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    .s3-kicker {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      color: #60A5FA;
+      letter-spacing: 0.04em;
+    }
+    .s3-title {
+      font-size: 50px;
+      font-weight: 900;
+      color: #F8FAFC;
+      letter-spacing: -0.02em;
+      margin-top: 6px;
+      opacity: 0;
+    }
+    .s3-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1.15fr;
+      gap: 24px;
+      align-items: stretch;
+    }
+    .flow-panel {
+      background: #0D1424;
+      border: 2px solid #1E2D4A;
+      border-radius: 22px;
+      padding: 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      opacity: 0;
+    }
+    .panel-step {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      color: #60A5FA;
+    }
+    .panel-heading {
+      font-size: 32px;
+      font-weight: 900;
+      color: #F8FAFC;
+    }
+    .apk-row {
+      padding: 16px;
+      border-radius: 14px;
+      background: #141F36;
+      border: 1.5px solid #1E2D4A;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .apk-name {
+      font-size: 28px;
+      font-weight: 700;
+      color: #F8FAFC;
+    }
+    .apk-meta {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      color: #A3B3C6;
+      margin-top: 6px;
+    }
+    .check-circle {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 2px solid #60A5FA;
+      background: #1D4ED8;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      flex-shrink: 0;
+    }
+    .hce-box {
+      padding: 16px;
+      border-radius: 16px;
+      background: #141F36;
+      border: 1.5px solid #1E2D4A;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .hce-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .switch-pill {
+      width: 56px;
+      height: 30px;
+      border-radius: 999px;
+      background: #334155;
+      padding: 3px;
+      display: flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .switch-thumb {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #F8FAFC;
+    }
+    .badge-emerald {
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: #0F2922;
+      border: 1.5px solid #34D399;
+      color: #34D399;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      opacity: 0;
+    }
+    .gauge-area {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+    .gauge-svg {
+      width: 170px;
+      height: 170px;
+      flex-shrink: 0;
+    }
+    .telemetry-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+    .tele-item {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: #141F36;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      color: #F8FAFC;
+    }
+    .tele-accent {
+      color: #34D399;
+      font-weight: 700;
+    }
+    .spark-wrap {
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: #141F36;
+      border: 1.5px solid #1E2D4A;
+    }
+    #s3-cursor {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 34px;
+      height: 34px;
+      z-index: 20;
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-3-flow" data-width="1920" data-height="1080">
+    <div id="s3-wrap" class="s3-wrap">
+      <div class="s3-header">
+        <div>
+          <div class="s3-kicker">WORKING FLOW • SCOPED QUERIES • ZERO BLOAT</div>
+          <h2 id="s3-title" class="s3-title">From Split Bundles to Verified Bytes</h2>
+        </div>
+      </div>
+
+      <div class="s3-grid">
+        <!-- Step 1: Explorer Split APK -->
+        <div id="s3-panel-1" class="flow-panel">
+          <div class="panel-step">01 • EXPLORER</div>
+          <div class="panel-heading">Split APK (.apks)</div>
+          <div id="s3-apk-selected" class="apk-row">
+            <div>
+              <div class="apk-name">SoundAmplifier</div>
+              <div class="apk-meta">29.4 MB • .apks</div>
+            </div>
+            <div id="s3-apk-check" class="check-circle">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            </div>
+          </div>
+          <div class="tele-item">59 apps indexed cleanly</div>
+        </div>
+
+        <!-- Step 2: Receive HCE & HAL Hotspot -->
+        <div id="s3-panel-2" class="flow-panel">
+          <div class="panel-step">02 • PAIR &amp; LINK</div>
+          <div class="panel-heading">NFC Type 4 HCE</div>
+          <div class="hce-box">
+            <div class="hce-row">
+              <div>
+                <div class="apk-name">HCE Tag Active</div>
+                <div class="apk-meta">D2760000850101</div>
+              </div>
+              <div id="s3-switch" class="switch-pill">
+                <div id="s3-switch-thumb" class="switch-thumb"></div>
+              </div>
+            </div>
+          </div>
+          <div id="s3-hotspot-badge" class="badge-emerald">
+            HAL-SAFE SOFTAP + P2P READY
+          </div>
+        </div>
+
+        <!-- Step 3: Live Encrypted Multi-Stream Transfer -->
+        <div id="s3-panel-3" class="flow-panel">
+          <div class="panel-step">03 • STREAM</div>
+          <div class="panel-heading">AES-256-GCM TCP</div>
+          <div class="gauge-area">
+            <svg class="gauge-svg" viewBox="0 0 180 180" aria-hidden="true" data-layout-ignore="true">
+              <circle cx="90" cy="90" r="68" fill="none" stroke="#1E2D4A" stroke-width="14" stroke-dasharray="320 430" stroke-linecap="round" transform="rotate(135 90 90)" />
+              <circle id="s3-arc" cx="90" cy="90" r="68" fill="none" stroke="#60A5FA" stroke-width="14" stroke-dasharray="320 430" stroke-dashoffset="320" stroke-linecap="round" transform="rotate(135 90 90)" />
+              <circle id="s3-arc-verified" cx="90" cy="90" r="68" fill="none" stroke="#34D399" stroke-width="14" stroke-dasharray="320 430" stroke-dashoffset="0" stroke-linecap="round" transform="rotate(135 90 90)" opacity="0" />
+              <text id="s3-pct-text" x="90" y="98" text-anchor="middle" fill="#F8FAFC" font-family="JetBrains Mono, monospace" font-size="34" font-weight="700">0%</text>
+            </svg>
+
+            <div class="telemetry-list">
+              <div class="tele-item"><span class="tele-accent">3x TCP</span> Sockets</div>
+              <div class="tele-item"><span class="tele-accent">32-512K</span> RTT Chunks</div>
+              <div class="tele-item"><span class="tele-accent">Room WAL</span> Resume</div>
+            </div>
+          </div>
+
+          <div class="spark-wrap">
+            <svg width="100%" height="36" viewBox="0 0 420 36" fill="none" aria-hidden="true" data-layout-ignore="true">
+              <path d="M 4 28 Q 70 18, 120 22 T 240 12 T 350 10 L 416 6" stroke="#1E2D4A" stroke-width="3" stroke-linecap="round" />
+              <path id="s3-spark-line" d="M 4 28 Q 70 18, 120 22 T 240 12 T 350 10 L 416 6" stroke="#34D399" stroke-width="4" stroke-dasharray="440" stroke-dashoffset="440" stroke-linecap="round" />
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- Simulated Pointer -->
+      <svg id="s3-cursor" data-layout-ignore="true" viewBox="0 0 24 24" fill="#FFFFFF" stroke="#060913" stroke-width="1.6" aria-hidden="true">
+        <path d="M4 3l7.2 17 2.6-6.2L20 11.2 4 3z"/>
+      </svg>
+    </div>
+  </div>
+
+  <script>
+    window.__timelines = window.__timelines || {};
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#s3-title", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.28, ease: "power4.out" }, 0.05);
+    tl.fromTo("#s3-panel-1", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.35, ease: "expo.out" }, 0.14);
+    tl.fromTo("#s3-panel-2", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.35, ease: "expo.out" }, 0.32);
+    tl.fromTo("#s3-panel-3", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.35, ease: "expo.out" }, 0.5);
+
+    // Beat 1: Click split APK row at 0.5s (7.45s global)
+    tl.fromTo("#s3-cursor", { opacity: 0, x: 240, y: 310 }, { opacity: 1, x: 395, y: 240, duration: 0.32, ease: "power3.out" }, 0.25);
+    tl.fromTo("#s3-apk-check", { opacity: 0, scale: 0.5 }, { opacity: 1, scale: 1, duration: 0.2, ease: "back.out(1.7)" }, 0.62);
+    tl.fromTo("#s3-apk-selected", { borderColor: "#1E2D4A" }, { borderColor: "#60A5FA", duration: 0.2 }, 0.62);
+
+    // Beat 2: Cursor slides to NFC/Hotspot toggle at ~1.75s (8.70s global -> 8.74s cue)
+    tl.to("#s3-cursor", { x: 920, y: 235, duration: 0.45, ease: "power2.inOut" }, 1.25);
+    tl.fromTo("#s3-switch", { backgroundColor: "#334155" }, { backgroundColor: "#1D4ED8", duration: 0.22 }, 1.75);
+    tl.fromTo("#s3-switch-thumb", { x: 0 }, { x: 26, duration: 0.22, ease: "power3.out" }, 1.75);
+    tl.fromTo("#s3-hotspot-badge", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.28, ease: "power3.out" }, 1.9);
+    tl.to("#s3-cursor", { opacity: 0, duration: 0.22 }, 2.2);
+
+    // Beat 3: Gauge & sparkline sweep cleanly 0% -> 100% (non-overlapping emerald overlay at 4.35s)
+    const pctState = { v: 0 };
+    const pctNode = document.getElementById("s3-pct-text");
+    tl.fromTo("#s3-arc", { attr: { "stroke-dashoffset": 320 } }, { attr: { "stroke-dashoffset": 0 }, duration: 2.2, ease: "power2.inOut" }, 2.05);
+    tl.fromTo("#s3-spark-line", { attr: { "stroke-dashoffset": 440 } }, { attr: { "stroke-dashoffset": 0 }, duration: 2.2, ease: "power2.inOut" }, 2.05);
+    tl.fromTo(
+      pctState,
+      { v: 0 },
+      {
+        v: 100,
+        duration: 2.2,
+        ease: "power2.inOut",
+        onUpdate: function () {
+          if (pctNode) pctNode.textContent = Math.round(pctState.v) + "%";
+        },
+      },
+      2.05
+    );
+    tl.fromTo("#s3-arc-verified", { opacity: 0 }, { opacity: 1, duration: 0.25 }, 4.3);
+
+    tl.fromTo("#s3-wrap", { opacity: 1 }, { opacity: 0, duration: 0.24, ease: "power3.in" }, 4.88);
+    window.__timelines["scene-3-flow"] = tl;
+    tl.seek(0);
+  </script>
+</template>

@@ -1,0 +1,176 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", sans-serif;
+    }
+    .s4-wrap {
+      width: 1580px;
+      display: flex;
+      flex-direction: column;
+      gap: 32px;
+    }
+    .s4-header {
+      text-align: center;
+    }
+    .s4-title {
+      font-size: 56px;
+      font-weight: 900;
+      color: #F8FAFC;
+      letter-spacing: -0.02em;
+      opacity: 0;
+    }
+    .s4-sub {
+      font-size: 30px;
+      color: #CBD5E1;
+      margin-top: 10px;
+      opacity: 0;
+    }
+    .s4-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 24px;
+    }
+    .t-card {
+      background: #0D1424;
+      border: 2px solid #1E2D4A;
+      border-radius: 20px;
+      padding: 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      opacity: 0;
+    }
+    .t-card-top {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .t-icon-box {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      background: #141F36;
+      border: 1.5px solid #2563EB;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .t-name {
+      font-size: 30px;
+      font-weight: 900;
+      color: #F8FAFC;
+    }
+    .t-desc {
+      font-size: 28px;
+      line-height: 1.3;
+      color: #CBD5E1;
+    }
+    .t-tech {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      color: #60A5FA;
+      padding-top: 4px;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-4-transports" data-width="1920" data-height="1080">
+    <div id="s4-wrap" class="s4-wrap">
+      <div class="s4-header">
+        <h2 id="s4-title" class="s4-title">12 TRANSPORTS. ZERO FAKE STUBS.</h2>
+        <div id="s4-sub" class="s4-sub">Honest local, optical, and opt-in WAN routing</div>
+      </div>
+
+      <div class="s4-grid">
+        <div id="tc-1" class="t-card">
+          <div class="t-card-top">
+            <div class="t-icon-box">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+            </div>
+            <div class="t-name">LAN TCP</div>
+          </div>
+          <div class="t-desc">Up to 3 TCP sockets.</div>
+          <div class="t-tech">P-256 ECDH + AES-GCM</div>
+        </div>
+
+        <div id="tc-2" class="t-card">
+          <div class="t-card-top">
+            <div class="t-icon-box">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FBBF24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/></svg>
+            </div>
+            <div class="t-name">SoftAP + Direct</div>
+          </div>
+          <div class="t-desc">HAL-safe local hotspot.</div>
+          <div class="t-tech">Auto P2P fallback</div>
+        </div>
+
+        <div id="tc-3" class="t-card">
+          <div class="t-card-top">
+            <div class="t-icon-box">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#34D399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            </div>
+            <div class="t-name">Multicast + FEC</div>
+          </div>
+          <div class="t-desc">1-to-many UDP group.</div>
+          <div class="t-tech">OP_NACK + SHA-256</div>
+        </div>
+
+        <div id="tc-4" class="t-card">
+          <div class="t-card-top">
+            <div class="t-icon-box">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10"/></svg>
+            </div>
+            <div class="t-name">Web Drop HTTP</div>
+          </div>
+          <div class="t-desc">Zero-app browser share.</div>
+          <div class="t-tech">Port 8080 • Token gated</div>
+        </div>
+
+        <div id="tc-5" class="t-card">
+          <div class="t-card-top">
+            <div class="t-icon-box">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#F472B6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M18 18h3v3h-3z"/></svg>
+            </div>
+            <div class="t-name">Light Drop QR</div>
+          </div>
+          <div class="t-desc">Air-gapped optical stream.</div>
+          <div class="t-tech">Kotlin Base64 (API 24+)</div>
+        </div>
+
+        <div id="tc-6" class="t-card">
+          <div class="t-card-top">
+            <div class="t-icon-box">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/></svg>
+            </div>
+            <div class="t-name">NAN • Relay • USB</div>
+          </div>
+          <div class="t-desc">IPv6 Aware &amp; USB OTG.</div>
+          <div class="t-tech">Opt-in custom relay</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.__timelines = window.__timelines || {};
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#s4-title", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.25, ease: "power4.out" }, 0.05);
+    tl.fromTo("#s4-sub", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.25, ease: "power3.out" }, 0.16);
+
+    const cards = ["#tc-1", "#tc-2", "#tc-3", "#tc-4", "#tc-5", "#tc-6"];
+    cards.forEach(function (sel, i) {
+      tl.fromTo(sel, { opacity: 0, y: 24, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.3, ease: "expo.out" }, 0.34 + i * 0.14);
+    });
+
+    tl.fromTo("#s4-wrap", { opacity: 1 }, { opacity: 0, duration: 0.24, ease: "power3.in" }, 4.18);
+    window.__timelines["scene-4-transports"] = tl;
+    tl.seek(0);
+  </script>
+</template>

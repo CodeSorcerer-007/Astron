@@ -24,6 +24,10 @@ This report documents the verification and test validation results for **Astron 
 - **Passed**: 8 (100%)
 - **Failed**: 0 (0%)
 
+### 1.3 Android Lint & GitHub Actions CI/CD
+- **Android Lint (`.\gradlew.bat lintDebug`)**: **0 Errors** (`BUILD SUCCESSFUL`).
+- **GitHub Actions (`.github/workflows/android-ci.yml`)**: Runs on every push/PR to `master` & `main` (`checkout@v7`, `setup-java@v6` Temurin 17, `setup-gradle@v6`, `upload-artifact@v7`), verifying Kotlin compilation (Debug, UnitTest, AndroidTest), `165` unit tests, `lintDebug`, and `assembleDebug assembleRelease`.
+
 ```
 > Task :app:testDebugUnitTest
 [PASSED] com.astron.app.LanTransportIntegrationTest > testSocketLoopbackTransferWithEcdhHandshakeAndSha256
@@ -144,6 +148,7 @@ This report documents the verification and test validation results for **Astron 
 
 ## 4. APK Packaging & Lint Verification
 - **Release APK Artifact**: `app/build/outputs/apk/release/app-release.apk` (mirrored to `apk/app-release.apk` and `apk/Astron-v1.0.0-release.apk`, `4.7 MB` / `4.4 MiB`, R8 minified & resource-shrunk, signed V2 `CN=Astron Release`)
+- **Release Runtime Check**: Verified live on Google Pixel 3a XL (`117AXS00JZG`, Android 12 / API 32): `WebDrop` `/` (`HTTP 200`, `16899 B`) and `/logo.png` (`HTTP 200`, `227612 B`) with `0` crash log bytes, plus pure-Kotlin `Base64Compat` & Android 14+ `TileService` `PendingIntent` API compliance.
 - **Debug APK Artifact**: `app/build/outputs/apk/debug/app-debug.apk` (mirrored to `apk/app-debug.apk` and `apk/Astron-v1.0.0-debug.apk`, `30.9 MB` / `29.5 MiB`)
 - **Min SDK**: 24 (Android 7.0 Nougat)
 - **Target SDK**: 36 (Android 16 Ready)

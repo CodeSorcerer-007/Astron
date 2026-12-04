@@ -14,3 +14,6 @@
 .cxx
 local.properties
 .kotlin/
+.hyperframes/
+node_modules/
+brag-output/composition/assets/music/audio-data.json

@@ -21,7 +21,7 @@
   <img src="brag-output/astron-showcase.gif" alt="Astron 20-Second Cinematic Showcase" width="100%" style="border-radius: 12px; box-shadow: 0 8px 30px rgba(37, 99, 235, 0.3);" />
 </a>
 
-<p><em>🎬 <b>20-Second Showcase:</b> Multi-Stream LAN TCP, 12 Local &amp; Remote Transports, and Byte-Offset Resume</em></p>
+<p><em>🎬 <b>20-Second Showcase:</b> Dual Light/Dark Material 3 UI, Split <code>.apks</code> + NFC Type 4 HCE Flow, 12 Honest Transports &amp; CI-Verified Release — <a href="brag-output/brag.mp4">Watch 1080p MP4 with Audio</a> (<a href="brag-output/brag-plan.md">Plan</a>)</em></p>
 
 </div>
 
@@ -69,6 +69,7 @@ Astron prioritizes local high-bandwidth links and only enables remote relay tran
 - **Sandboxed Storage:** Strict canonical path validation prevents Zip-Slip and directory traversal (`../../`).
 - **Bounded Streaming I/O:** Streaming `CipherInputStream` and dynamic `32 KB – 512 KB` chunk buffers process files incrementally without buffering entire files in JVM heap memory.
 - **Data & Permission Hygiene:** `android:allowBackup="false"` with explicit backup/extraction exclusion rules, scoped `<queries>` instead of `QUERY_ALL_PACKAGES`, split APK (`.apks`) bundle packaging, and unified accessibility semantics (`Role.Switch` / `Role.Checkbox`).
+- **Release Hardening & CI Gate:** `0` Android Lint errors (`lintDebug`), pure-Kotlin RFC 4648 `Base64Compat` (`API 24+`), Android 14+ (`API 34+`) `PendingIntent` Quick Settings tiles, R8 code/resource shrinking, and automated GitHub Actions verification (`.github/workflows/android-ci.yml`).
 
 ---
 
@@ -101,7 +102,8 @@ adb shell am instrument -w com.astron.app.test/androidx.test.runner.AndroidJUnit
 
 - 📐 **[Architecture Guide](docs/ARCHITECTURE.md):** Modular design, threading, and MVI state machine.
 - 📡 **[Protocol Specification](docs/PROTOCOL.md):** Binary frame formats, opcodes, and FEC repair math.
-- 🧪 **[Test & Verification Report](docs/TEST_REPORT.md):** 165 JVM unit/integration tests and 8 on-device instrumentation tests.
+- 🧪 **[Test & Verification Report](docs/TEST_REPORT.md):** 165 JVM unit/integration tests, 8 on-device instrumentation tests, and CI/Lint gates.
+- 🎬 **[20-Second Showcase & Media](brag-output/brag-plan.md):** Hyperframes 1080p render ([MP4](brag-output/brag.mp4) • [GIF](brag-output/astron-showcase.gif) • [Poster](brag-output/brag.jpg) • [Share Copy](brag-output/share-copy.txt)).
 
 ---
 

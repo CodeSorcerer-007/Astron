@@ -1,0 +1,266 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", sans-serif;
+    }
+    .s2-wrap {
+      width: 1580px;
+      display: grid;
+      grid-template-columns: 440px 560px 440px;
+      align-items: center;
+      justify-content: center;
+      gap: 44px;
+    }
+    .s2-center {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 20px;
+    }
+    .s2-halo-box {
+      position: relative;
+      width: 240px;
+      height: 240px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+    }
+    .s2-halo-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 3px solid #60A5FA;
+      background: radial-gradient(circle, rgba(37, 99, 235, 0.32) 0%, rgba(37, 99, 235, 0.04) 70%);
+    }
+    .s2-logo-clip {
+      width: 196px;
+      height: 196px;
+      border-radius: 50%;
+      overflow: hidden;
+      background: #0B1220;
+      border: 2px solid #93C5FD;
+      position: relative;
+      z-index: 2;
+    }
+    .s2-logo-clip img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .s2-brand {
+      font-size: 68px;
+      font-weight: 900;
+      letter-spacing: -0.03em;
+      color: #F8FAFC;
+      opacity: 0;
+    }
+    .s2-tag {
+      font-size: 28px;
+      font-weight: 700;
+      color: #60A5FA;
+      opacity: 0;
+    }
+    .s2-stack {
+      padding: 14px 22px;
+      border-radius: 999px;
+      background: #141F36;
+      border: 1.5px solid #2563EB;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      color: #F8FAFC;
+      opacity: 0;
+    }
+    .phone-card {
+      border-radius: 28px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      opacity: 0;
+    }
+    .phone-card.light {
+      background: #F8FAFC;
+      border: 2px solid #CBD5E1;
+      color: #0F172A;
+    }
+    .phone-card.dark {
+      background: #0D1424;
+      border: 2px solid #1E2D4A;
+      color: #F8FAFC;
+    }
+    .phone-pill {
+      align-self: flex-start;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 28px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .phone-card.light .phone-pill {
+      background: #FFFFFF;
+      border: 1px solid #CBD5E1;
+      color: #0F172A;
+    }
+    .phone-card.dark .phone-pill {
+      background: #141F36;
+      border: 1px solid #1E2D4A;
+      color: #F8FAFC;
+    }
+    .dot-online {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #10B981;
+    }
+    .action-cta {
+      border-radius: 18px;
+      padding: 18px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .action-cta.primary {
+      background: #1D4ED8;
+      color: #FFFFFF;
+    }
+    .phone-card.light .action-cta.secondary {
+      background: #FFFFFF;
+      border: 1.5px solid #CBD5E1;
+      color: #0F172A;
+    }
+    .phone-card.dark .action-cta.secondary {
+      background: #141F36;
+      border: 1.5px solid #1E2D4A;
+      color: #F8FAFC;
+    }
+    .cta-title {
+      font-size: 28px;
+      font-weight: 900;
+      letter-spacing: 0.01em;
+    }
+    .quick-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .quick-tile {
+      border-radius: 14px;
+      padding: 14px 10px;
+      text-align: center;
+      font-size: 28px;
+      font-weight: 700;
+    }
+    .phone-card.light .quick-tile {
+      background: #FFFFFF;
+      border: 1px solid #CBD5E1;
+      color: #0F172A;
+    }
+    .phone-card.dark .quick-tile {
+      background: #141F36;
+      border: 1px solid #1E2D4A;
+      color: #F8FAFC;
+    }
+    .theme-badge {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      text-align: center;
+      padding-top: 4px;
+    }
+    .phone-card.light .theme-badge {
+      color: #1D4ED8;
+    }
+    .phone-card.dark .theme-badge {
+      color: #60A5FA;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-2-reveal" data-width="1920" data-height="1080">
+    <div id="s2-wrap" class="s2-wrap">
+      <!-- Left: Swiss Light Theme Card -->
+      <div id="s2-card-light" class="phone-card light">
+        <div class="phone-pill"><span class="dot-online"></span> Pixel • Online</div>
+        <div class="action-cta primary">
+          <div class="cta-title">SEND FILES</div>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </div>
+        <div class="action-cta secondary">
+          <div class="cta-title">RECEIVE QR</div>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>
+        </div>
+        <div class="quick-row">
+          <div class="quick-tile">Apps</div>
+          <div class="quick-tile">Web Drop</div>
+        </div>
+        <div class="theme-badge">LIGHT THEME</div>
+      </div>
+
+      <!-- Center: Brand Reveal -->
+      <div class="s2-center">
+        <div id="s2-halo-box" class="s2-halo-box">
+          <div id="s2-halo-ring" class="s2-halo-ring"></div>
+          <div class="s2-logo-clip">
+            <img src="assets/images/logo.png" alt="Astron Logo" />
+          </div>
+        </div>
+        <h2 id="s2-brand" class="s2-brand">ASTRON v1.0.0</h2>
+        <div id="s2-tag" class="s2-tag">12 Transports. Zero Cloud.</div>
+        <div id="s2-stack" class="s2-stack">Kotlin • Compose • Room</div>
+      </div>
+
+      <!-- Right: Cosmic Obsidian Dark Theme Card -->
+      <div id="s2-card-dark" class="phone-card dark">
+        <div class="phone-pill"><span class="dot-online"></span> WCAG AA • 0 NAF</div>
+        <div class="action-cta primary">
+          <div class="cta-title">SEND .APKS</div>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </div>
+        <div class="action-cta secondary">
+          <div class="cta-title">NFC TYPE 4</div>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>
+        </div>
+        <div class="quick-row">
+          <div class="quick-tile">Hotspot</div>
+          <div class="quick-tile">Light Drop</div>
+        </div>
+        <div class="theme-badge">DARK OBSIDIAN</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.__timelines = window.__timelines || {};
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#s2-halo-box", { opacity: 0, scale: 0.72 }, { opacity: 1, scale: 1, duration: 0.45, ease: "expo.out" }, 0.05);
+    tl.fromTo("#s2-brand", { opacity: 0, filter: "blur(8px)", y: 12 }, { opacity: 1, filter: "blur(0px)", y: 0, duration: 0.32, ease: "power4.out" }, 0.22);
+    tl.fromTo("#s2-tag", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 0.4);
+    tl.fromTo("#s2-stack", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 0.56);
+
+    tl.fromTo("#s2-card-light", { opacity: 0, x: -70 }, { opacity: 1, x: 0, duration: 0.48, ease: "expo.out" }, 0.85);
+    tl.fromTo("#s2-card-dark", { opacity: 0, x: 70 }, { opacity: 1, x: 0, duration: 0.48, ease: "expo.out" }, 0.98);
+
+    const win = window.__AUDIO_WINDOW || [];
+    if (win.length > 180) {
+      const idx = Math.min(win.length - 1, Math.round(4.1 * 30));
+      const peakBass = (win[idx] && win[idx].b) || 0.2;
+      tl.fromTo("#s2-halo-ring", { scale: 1 }, { scale: 1 + peakBass * 0.08, duration: 0.45, ease: "power2.out" }, 1.3);
+      tl.to("#s2-halo-ring", { scale: 1, duration: 0.6, ease: "sine.inOut" }, 1.8);
+    }
+
+    tl.fromTo("#s2-wrap", { opacity: 1, scale: 1 }, { opacity: 0, scale: 0.96, duration: 0.25, ease: "power3.in" }, 4.02);
+    window.__timelines["scene-2-reveal"] = tl;
+    tl.seek(0);
+  </script>
+</template>

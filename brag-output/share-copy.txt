@@ -1,5 +1,3 @@
-AirDrop and Quick Share walked so Astron could bend space-time at 250 MB/s across 12 transports. 🪐⚡
+Astron v1.0.0 skips the cloud completely: AES-256-GCM + P-256 ECDH Android file transfers across 12 honest transports, split .apks app bundling, NFC Type 4 HCE tap-to-pair, and Room WAL resume—backed by 165 unit tests, 8 Pixel 3a XL instrumentation tests, green GitHub CI, and a 4.7 MB R8 release APK.
 
-12 transports. Wi-Fi 7 MLO channel bonding. Zero-router SoftAP & Wi-Fi Direct. Mathematical XOR Forward Error Correction. AES-256-GCM + SubtleCrypto E2EE. Room SQLite crash-safe byte-level resume. Zero tracking. 100% Free & Open Source.
-
-Check out Astron: https://github.com/CodeSorcerer-007/Astron
+https://github.com/CodeSorcerer-007/Astron

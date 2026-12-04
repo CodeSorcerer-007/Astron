@@ -90,11 +90,11 @@ Astron adheres to clean architectural separation with distinct layers:
 
 - **`webdrop/WebDropServer.kt` (Zero-App HTTP Micro-Server)**:
   - Embedded micro HTTP server running on port `8080` (auto-falls back across `8080`–`8095`).
-  - Serves a self-contained cosmic dark-mode single page web application for cross-platform sharing with iOS, macOS, Windows, and Linux.
+  - Serves a self-contained cosmic dark-mode single page web application for cross-platform sharing with iOS, macOS, Windows, and Linux, plus `/logo.png` backed by `res/drawable-nodpi/astron_logo.png` via `TypedValue` + `openNonAssetFd`.
   - Chunked `multipart/form-data` uploads and streaming downloads directly into `Downloads/Astron/`.
 
 - **`lightdrop/LightDropManager.kt` (Adaptive Optical Air-Gap)**:
-  - Air-gapped visual transfer protocol transmitting sequenced QR frames through display-to-camera optical coupling.
+  - Air-gapped visual transfer protocol transmitting sequenced QR frames through display-to-camera optical coupling using a pure-Kotlin RFC 4648 `Base64Compat` codec compatible with Android 7.0+ (`API 24+`) and JVM unit tests.
   - **Adaptive Densities**:
     - `RESILIENT` (128 Bytes/frame): Maximum scanning tolerance for low light or rapid movement.
     - `BALANCED` (256 Bytes/frame): Optimal default throughput and camera focus latency.
@@ -134,9 +134,11 @@ Astron adheres to clean architectural separation with distinct layers:
   - Emits sensory audio feedback via `SoundFeedbackManager` on start, alert, and verified completion.
   - Dispatches completed records to `HistoryRepository`.
 - **`TransferForegroundService.kt`**:
-  - Foreground service with `FOREGROUND_SERVICE_TYPE_DATA_SYNC`.
+  - Foreground service with `FOREGROUND_SERVICE_TYPE_DATA_SYNC` / `connectedDevice`.
   - Maintains `PARTIAL_WAKE_LOCK` and Wi-Fi lock during active transfers to prevent Android Doze mode throttling.
   - Interactive notification with live progress bar, pause/resume, cancel, and a quick-action "Mute/Unmute Chimes" toggle for silent background transfers.
+- **`AstronReceiveTileService.kt` & `AstronWebDropTileService.kt`**:
+  - Quick Settings tiles launching Receive or Web Drop modes using Android 14+ (`API 34+`) `PendingIntent` (`FLAG_IMMUTABLE` + `startActivityAndCollapse`) with legacy `Intent` fallback on API 24–33.
 
 ---
 
@@ -158,3 +160,11 @@ Astron adheres to clean architectural separation with distinct layers:
   - `Dispatchers.IO`: File reads/writes, multi-stream TCP socket handling, HTTP server operations.
   - `Dispatchers.Default`: AES-256-GCM encryption/decryption, SHA-256 streaming hashing, CRC32 checks, and ZXing QR generation.
   - `Dispatchers.Main`: Jetpack Compose UI state binding and interaction dispatch.
+
+---
+
+## 4. Build, Release & Showcase Pipeline
+
+- **R8 Release Packaging**: Release builds enable `isMinifyEnabled = true` and `isShrinkResources = true` with `proguard-rules.pro` preserving HCE service entrypoints, Compose/Room/Coroutines contracts, and producing a signed `4.7 MB` release APK (`V2` cert).
+- **CI/CD Automation (`.github/workflows/android-ci.yml`)**: Compiles Debug, Unit Test, and AndroidTest Kotlin sources, executes `testDebugUnitTest`, enforces `lintDebug` (`0` errors), and archives Debug and Release APKs via GitHub Actions (`checkout@v7`, `setup-java@v6`, `setup-gradle@v6`, `upload-artifact@v7`).
+- **Hyperframes Showcase (`brag-output/composition/`)**: Generates the 20-second 1080p audio-reactive product showcase (`brag-output/brag.mp4`), poster frame (`brag-output/brag.jpg`), and 960×540 README GIF (`brag-output/astron-showcase.gif`).

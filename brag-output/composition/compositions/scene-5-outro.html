@@ -1,0 +1,178 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", sans-serif;
+    }
+    .s5-wrap {
+      width: 1560px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 32px;
+      position: relative;
+    }
+    .s5-ring-stage {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+    }
+    .s5-ring {
+      position: absolute;
+      width: 240px;
+      height: 240px;
+      top: -12px;
+      border-radius: 50%;
+      border: 2.5px solid #34D399;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .s5-seal {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 16px 32px;
+      border-radius: 999px;
+      background: #0F2922;
+      border: 2px solid #34D399;
+      color: #34D399;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      opacity: 0;
+    }
+    .s5-stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 20px;
+      width: 100%;
+    }
+    .stat-pill {
+      background: #0D1424;
+      border: 2px solid #1E2D4A;
+      border-radius: 18px;
+      padding: 24px 18px;
+      text-align: center;
+      opacity: 0;
+    }
+    .stat-num {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 40px;
+      font-weight: 700;
+      color: #60A5FA;
+    }
+    .stat-num.green {
+      color: #34D399;
+    }
+    .stat-label {
+      font-size: 28px;
+      font-weight: 700;
+      color: #E2E8F0;
+      margin-top: 8px;
+    }
+    .s5-lockup {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      margin-top: 10px;
+      opacity: 0;
+    }
+    .s5-logo-circle {
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      overflow: hidden;
+      border: 2.5px solid #60A5FA;
+      background: #0B1220;
+      flex-shrink: 0;
+    }
+    .s5-logo-circle img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .s5-outro-title {
+      font-size: 56px;
+      font-weight: 900;
+      color: #F8FAFC;
+      letter-spacing: -0.02em;
+    }
+    .s5-repo {
+      margin-top: 8px;
+      display: inline-block;
+      padding: 12px 24px;
+      border-radius: 12px;
+      background: #1D4ED8;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      color: #FFFFFF;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-5-outro" data-width="1920" data-height="1080">
+    <div class="s5-wrap">
+      <div class="s5-ring-stage">
+        <div id="s5-ring-1" class="s5-ring" data-layout-ignore="true"></div>
+        <div id="s5-ring-2" class="s5-ring" data-layout-ignore="true"></div>
+        <div id="s5-seal" class="s5-seal">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#34D399" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+          SHA-256 VERIFIED • ZERO NAF • NO CLOUD
+        </div>
+      </div>
+
+      <div class="s5-stats">
+        <div id="sp-1" class="stat-pill">
+          <div class="stat-num">165 / 28</div>
+          <div class="stat-label">JVM Unit Tests</div>
+        </div>
+        <div id="sp-2" class="stat-pill">
+          <div class="stat-num green">8 / 8</div>
+          <div class="stat-label">Pixel 3a XL UI</div>
+        </div>
+        <div id="sp-3" class="stat-pill">
+          <div class="stat-num green">0 Errors</div>
+          <div class="stat-label">Lint &amp; GitHub CI</div>
+        </div>
+        <div id="sp-4" class="stat-pill">
+          <div class="stat-num">4.7 MB</div>
+          <div class="stat-label">R8 Signed APK</div>
+        </div>
+      </div>
+
+      <div id="s5-lockup" class="s5-lockup">
+        <div class="s5-logo-circle">
+          <img src="assets/images/logo.png" alt="Astron Emblem" />
+        </div>
+        <div>
+          <div class="s5-outro-title">ASTRON v1.0.0</div>
+          <div class="s5-repo">github.com/CodeSorcerer-007/Astron</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.__timelines = window.__timelines || {};
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#s5-seal", { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 0.05);
+    tl.fromTo("#s5-ring-1", { opacity: 0.65, scale: 0.7 }, { opacity: 0, scale: 2.3, duration: 1.1, ease: "power3.out" }, 0.05);
+    tl.fromTo("#s5-ring-2", { opacity: 0.55, scale: 0.6 }, { opacity: 0, scale: 2.7, duration: 1.3, ease: "power3.out" }, 0.25);
+
+    ["#sp-1", "#sp-2", "#sp-3", "#sp-4"].forEach(function (sel, i) {
+      tl.fromTo(sel, { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.28, ease: "power3.out" }, 0.42 + i * 0.12);
+    });
+
+    tl.fromTo("#s5-lockup", { opacity: 0, y: 20, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.42, ease: "expo.out" }, 1.0);
+    window.__timelines["scene-5-outro"] = tl;
+    tl.seek(0);
+  </script>
+</template>
