@@ -50,20 +50,18 @@ jobs:
       - name: Run Android Lint
         run: ./gradlew lintDebug --console=plain
 
-      - name: Configure Optional Release Keystore
-        if: ${{ secrets.ASTRON_KEYSTORE_BASE64 != '' }}
-        env:
-          ASTRON_KEYSTORE_BASE64: ${{ secrets.ASTRON_KEYSTORE_BASE64 }}
-        run: |
-          echo "$ASTRON_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/astron-release.jks"
-          echo "ASTRON_KEYSTORE_PATH=${{ runner.temp }}/astron-release.jks" >> "$GITHUB_ENV"
-
       - name: Assemble Debug & Minified Release APKs
         env:
+          ASTRON_KEYSTORE_BASE64: ${{ secrets.ASTRON_KEYSTORE_BASE64 }}
           ASTRON_KEYSTORE_PASSWORD: ${{ secrets.ASTRON_KEYSTORE_PASSWORD }}
           ASTRON_KEY_ALIAS: ${{ secrets.ASTRON_KEY_ALIAS }}
           ASTRON_KEY_PASSWORD: ${{ secrets.ASTRON_KEY_PASSWORD }}
-        run: ./gradlew assembleDebug assembleRelease --console=plain
+        run: |
+          if [ -n "$ASTRON_KEYSTORE_BASE64" ]; then
+            echo "$ASTRON_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/astron-release.jks"
+            export ASTRON_KEYSTORE_PATH="${{ runner.temp }}/astron-release.jks"
+          fi
+          ./gradlew assembleDebug assembleRelease --console=plain
 
       - name: Upload Test & Lint Reports
         if: always()
