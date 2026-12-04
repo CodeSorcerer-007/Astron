@@ -78,6 +78,7 @@ fun HolographicOrbitalSpeedometer(
     speedBytesPerSec: Long,
     etaSeconds: Long,
     isPaused: Boolean,
+    isIntegrityVerified: Boolean = true,
     errorMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
@@ -151,13 +152,13 @@ fun HolographicOrbitalSpeedometer(
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.size(260.dp)
+        modifier = modifier.size(236.dp)
     ) {
         // ── 1. CELEBRATION SUPERNOVA SHOCKWAVES (When Completed) ──────────────
         if (isCompleted) {
             Box(
                 modifier = Modifier
-                    .size(200.dp * rippleScale)
+                    .size(182.dp * rippleScale)
                     .clip(CircleShape)
                     .border(2.dp, EmeraldVerified.copy(alpha = rippleAlpha), CircleShape)
             )
@@ -269,7 +270,7 @@ fun HolographicOrbitalSpeedometer(
         // ── 3. INNER COSMIC GLASSMORPHIC CORE ────────────────────────────────
         Box(
             modifier = Modifier
-                .size(174.dp)
+                .size(162.dp)
                 .clip(CircleShape)
                 .background(SurfaceLight)
                 .border(
@@ -306,7 +307,7 @@ fun HolographicOrbitalSpeedometer(
                             letterSpacing = (-0.5).sp
                         )
                         Text(
-                            text = "Verified SHA-256",
+                            text = if (isIntegrityVerified) "Verified SHA-256" else "Broadcast Sent",
                             color = EmeraldVerified,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -331,9 +332,12 @@ fun HolographicOrbitalSpeedometer(
                             Text(
                                 text = errorMessage,
                                 color = TextSecondary,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 24.dp)
                             )
                         }
                     }
@@ -355,11 +359,11 @@ fun HolographicOrbitalSpeedometer(
                     }
 
                     else -> {
-                        // Giant Bold Telemetry Percentage
+                        // Giant Bold Telemetry Percentage (exact match with byte ratio)
                         Text(
-                            text = "${(animatedProgress * 100).toInt()}%",
+                            text = "${(progress.coerceIn(0f, 1f) * 100).toInt()}%",
                             color = TextPrimary,
-                            fontSize = 40.sp,
+                            fontSize = 36.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = (-1.5).sp
                         )

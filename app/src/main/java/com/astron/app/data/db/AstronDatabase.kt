@@ -10,7 +10,7 @@ import androidx.room.TypeConverters
         TransferFileEntity::class
     ],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AstronDatabase : RoomDatabase() {
     abstract fun transferDao(): TransferDao

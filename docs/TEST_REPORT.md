@@ -1,18 +1,28 @@
 # 🧪 Astron — Test & Verification Report
 
-This report documents the verification and test validation results for **Astron (v1.0.0 — 10/10 Gold Master Edition)**.
+This report documents the verification and test validation results for **Astron (v1.0.0)**.
 
 ---
 
 ## 1. Test Execution Summary
 
+### 1.1 JVM Unit & Integration Tests
 - **Test Framework**: JUnit 4 / Kotlin Coroutines Test
 - **Execution Target**: JVM Unit & Integration Tests (`.\gradlew.bat testDebugUnitTest`)
-- **Total Test Suites**: 26
-- **Total Tests**: 150
-- **Passed**: 150 (100%)
+- **Total Test Suites**: 28
+- **Total Tests**: 165
+- **Passed**: 165 (100%)
 - **Failed**: 0 (0%)
-- **Regressions**: 0
+- **Skipped**: 0
+
+### 1.2 On-Device Instrumentation & Compose UI Tests
+- **Device**: Google Pixel 3a XL (Android 12 / API 32, `1080x2160`)
+- **Execution Command**: `adb shell am instrument -w com.astron.app.test/androidx.test.runner.AndroidJUnitRunner`
+- **Instrumentation Note**: On-device tests were built with Gradle (`assembleDebugAndroidTest`) and executed directly on device via `am instrument` (Gradle's UTP wrapper exited locally due to unresolved `com.google.testing.platform.launcher.Launcher` in the local Gradle environment).
+- **Total Instrumentation Suites**: 2 (`AstronUiInstrumentationTest`, `AstronComponentAndStorageInstrumentedTest`)
+- **Total Tests**: 8
+- **Passed**: 8 (100%)
+- **Failed**: 0 (0%)
 
 ```
 > Task :app:testDebugUnitTest
@@ -49,7 +59,23 @@ This report documents the verification and test validation results for **Astron 
 [PASSED] com.astron.app.WebDropSecurityTest > testWebDropSessionTokenEntropy
 [PASSED] com.astron.app.WebDropSecurityTest > testStreamingAesGcmDecryption
 [PASSED] com.astron.app.AstronCoreTests > testRelayControlMessageProtocolSerialization
-... (150 tests in total across 26 suites)
+[PASSED] com.astron.app.ProductionHardeningTest > testType4NdefTagEngineFullIsoDepExchange
+[PASSED] com.astron.app.ProductionHardeningTest > testType4NdefTagEngineRejectsUnknownAid
+[PASSED] com.astron.app.ProductionHardeningTest > testSplitApkBundlePacksBaseAndAllSplitsWithUniqueEntries
+[PASSED] com.astron.app.ProductionHardeningTest > testStorageManagerPreventsCanonicalPathTraversal
+[PASSED] com.astron.app.ProductionHardeningTest > testInternetRelayMultiFileIndexNeverDoubleIncrements
+[PASSED] com.astron.app.ProductionHardeningTest > testBleBeaconV2PayloadRoundtripWithIpv4Address
+[PASSED] com.astron.app.ProductionHardeningTest > testTransferHistoryRecordBackwardCompatibleFailureReason
+[PASSED] com.astron.app.ProductionHardeningTest > testPureKotlinBase64CompatRoundtripAllByteValuesAndPadding
+[PASSED] com.astron.app.AstronUiInstrumentationTest > testHomeSendReceiveWebDropAndLightDropNavigationFlows
+[PASSED] com.astron.app.AstronUiInstrumentationTest > testSettingsAccessibilitySwitchesRelayConfigAndFileExplorerApps
+[PASSED] com.astron.app.AstronComponentAndStorageInstrumentedTest > testTransferContentButtonsNeverClippedOnCompactViewport
+[PASSED] com.astron.app.AstronComponentAndStorageInstrumentedTest > testTransferContentShowsHonestUnverifiedBadgeForMulticastCompletion
+[PASSED] com.astron.app.AstronComponentAndStorageInstrumentedTest > testFileBrowserRecentQueryDoesNotThrowLimitExceptionOnDevice
+[PASSED] com.astron.app.AstronComponentAndStorageInstrumentedTest > testDarkThemeContrastTokensAndRecentFailedCardSemantics
+[PASSED] com.astron.app.AstronComponentAndStorageInstrumentedTest > testHotspotConcurrencyAndNfcHceApisOnDevice
+[PASSED] com.astron.app.AstronComponentAndStorageInstrumentedTest > testLanTransportOnDeviceSocketLoopbackTransfer
+... (165 JVM tests across 28 suites, plus 8 on-device instrumentation tests across 2 suites)
 ```
 
 ---
@@ -76,7 +102,9 @@ This report documents the verification and test validation results for **Astron 
 | `ARCH-001` | **TransportRegistry Lifecycle & Decoupling** | Consolidated registry managing 12+ engines with single `closeAll()` | **PASSED** — clean encapsulation verified |
 | `UX-001`  | **Foreground DataSync Transparency** | Notification subText explaining background socket maintenance | **PASSED** — fully compliant with Google Play API 34+ policy |
 | `UX-002`  | **Web Drop Web Audio Synthesis** | Browser-side Web Audio API tone chimes and toast alerts | **PASSED** — zero-asset browser audio and completion feedback |
-| `I18N-001`| **Full String Extraction (i18n)** | Centralized 60+ UI keys in `strings.xml` | **PASSED** — ready for global translation |
+| `UX-003`  | **Accessibility & Dark Theme Contrast** | `Role.Switch` / `Role.Checkbox` semantics & `CosmicAccent` contrast tokens | **PASSED** — zero `NAF` nodes on Settings/Explorer; distinct WCAG AA dark tokens |
+| `DATA-001`| **Split APK (`.apks`) Bundle Packaging** | Base APK + multi-ABI/DPI splits + duplicate entry guard | **PASSED** — bundles clean `.apks` ZIP without `QUERY_ALL_PACKAGES` |
+| `I18N-001`| **Full String Extraction (i18n)** | Centralized UI strings in `strings.xml` | **PASSED** — ready for global translation |
 
 ### 2.2 Network & Transport Acceleration
 | Test ID | Objective | Input / Condition | Result |
@@ -92,6 +120,8 @@ This report documents the verification and test validation results for **Astron 
 | `MC-001`  | **Multicast Hybrid ARQ NACK Retransmission** | Packet loss exceeding XOR parity threshold (>1 dropped chunk) | **PASSED** — `OP_NACK` requests missing chunk retransmission |
 | `NFC-001` | **Extended Beam Handshake** | NDEF payload with Bluetooth, Wi-Fi Direct & preferred radio | **PASSED** — parsed & verified with round-trip fidelity |
 | `NFC-002` | **Multi-Radio Negotiation** | Auto-resolving transport based on local device capabilities | **PASSED** — correctly prioritizes LAN > P2P > Hotspot > BT |
+| `NFC-003` | **NFC Forum Type 4 Tag HCE ISO-DEP** | `SELECT AID (D2760000850101)` -> `SELECT CC/NDEF` -> `READ BINARY` | **PASSED** — full Type 4 NDEF extraction & unknown AID rejection (`0x6A82`) |
+| `BLE-001` | **BLE Beacon v2 IPv4 Serialization** | 20-byte packed frame with IPv4 endpoint, port, flags & name | **PASSED** — round-trip encode/decode fidelity verified |
 | `SND-001` | **Notification Mute Toggle** | Toggling global audio feedback state | **PASSED** — safe execution with chimes muted |
 
 ### 2.3 Optical Transport (Light Drop) Multi-Density
@@ -106,16 +136,16 @@ This report documents the verification and test validation results for **Astron 
 ---
 
 ## 3. Memory Profile & Streaming Validation
-- **Streaming Buffer Size**: 64 KB – 256 KB per read/write cycle.
-- **Max Heap Consumption During 100 GB Transfer**: ~32 MB JVM heap usage (constant footprint).
-- **Socket Parameters**: `tcpNoDelay = true`, `SO_SNDBUF` / `SO_RCVBUF` scaled up to 256 KB.
-- **Leak Prevention**: All sockets, streams, and file descriptors use Kotlin `.use { ... }` blocks with guaranteed disposal.
+- **Streaming Buffer Size**: `32 KB – 512 KB` adaptive chunks on LAN, `64 KB` streaming `CipherInputStream` buffers on Web Drop, `256`-chunk LRU cache on Multicast.
+- **Socket Parameters**: `tcpNoDelay = true`, `SO_SNDBUF` / `SO_RCVBUF` dynamically sized with priority & RTT (`32 KB – 512 KB`).
+- **Leak Prevention**: All sockets, streams, and file descriptors use Kotlin `.use { ... }` / `finally` blocks with guaranteed disposal.
 
 ---
 
-## 4. APK Packaging Verification
-- **Output Artifact**: `app/build/outputs/apk/debug/app-debug.apk` (30.6 MB)
+## 4. APK Packaging & Lint Verification
+- **Release APK Artifact**: `app/build/outputs/apk/release/app-release.apk` (mirrored to `apk/app-release.apk` and `apk/Astron-v1.0.0-release.apk`, `4.7 MB` / `4.4 MiB`, R8 minified & resource-shrunk, signed V2 `CN=Astron Release`)
+- **Debug APK Artifact**: `app/build/outputs/apk/debug/app-debug.apk` (mirrored to `apk/app-debug.apk` and `apk/Astron-v1.0.0-debug.apk`, `30.9 MB` / `29.5 MiB`)
 - **Min SDK**: 24 (Android 7.0 Nougat)
 - **Target SDK**: 36 (Android 16 Ready)
-- **Build Status**: `BUILD SUCCESSFUL` (Exit code 0)
-- **AAPT & Lint**: 0 blocking errors.
+- **Build Status**: `BUILD SUCCESSFUL` (Exit code 0 across `assembleRelease`, `assembleDebug`, `testDebugUnitTest`, and `lintDebug`)
+- **AAPT & Lint**: 0 blocking errors (`lintDebug` passed cleanly).

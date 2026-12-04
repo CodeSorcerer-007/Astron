@@ -56,7 +56,21 @@ class SettingsViewModel @Inject constructor(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = true
+            initialValue = false
+        )
+
+    val relayHost: StateFlow<String> = preferencesRepository.relayHostFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = ""
+        )
+
+    val relayPort: StateFlow<Int> = preferencesRepository.relayPortFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = PreferencesRepository.DEFAULT_RELAY_PORT
         )
 
     fun updateDeviceName(name: String) {
@@ -92,6 +106,12 @@ class SettingsViewModel @Inject constructor(
     fun setDarkMode(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setDarkMode(enabled)
+        }
+    }
+
+    fun updateRelayEndpoint(host: String, port: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setRelayEndpoint(host, port)
         }
     }
 }

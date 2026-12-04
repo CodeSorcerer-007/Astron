@@ -64,6 +64,12 @@ class LightDropViewModel @Inject constructor(
     private val _completedFile = MutableStateFlow<File?>(null)
     val completedFile: StateFlow<File?> = _completedFile.asStateFlow()
 
+    private val _isShaVerified = MutableStateFlow(false)
+    val isShaVerified: StateFlow<Boolean> = _isShaVerified.asStateFlow()
+
+    private val _verificationError = MutableStateFlow<String?>(null)
+    val verificationError: StateFlow<String?> = _verificationError.asStateFlow()
+
     private var currentActiveFile: File? = null
     private var currentActiveItem: TransferItem? = null
     private var transmitJob: Job? = null
@@ -213,15 +219,32 @@ class LightDropViewModel @Inject constructor(
             val sortedFrames = _receivedFrames.value.values.sortedBy { it.frameIndex }
             val detectedName = sortedFrames.firstOrNull { !it.fileName.isNullOrBlank() }?.fileName
                 ?: "lightdrop_${System.currentTimeMillis()}.bin"
+            val expectedSha = sortedFrames.firstOrNull { !it.fileSha256.isNullOrBlank() }?.fileSha256
             val target = storageManager.createDestinationFile(detectedName)
             target.outputStream().use { fos ->
                 for (f in sortedFrames) {
                     fos.write(f.payload)
                 }
             }
-            _completedFile.value = target
+            if (!expectedSha.isNullOrBlank()) {
+                val actualSha = target.inputStream().use { com.astron.app.core.security.CryptoManager.computeSha256(it) }
+                if (com.astron.app.core.security.CryptoManager.constantTimeEquals(actualSha.lowercase(), expectedSha.lowercase())) {
+                    _isShaVerified.value = true
+                    _verificationError.value = null
+                    _completedFile.value = target
+                } else {
+                    target.delete()
+                    _isShaVerified.value = false
+                    _verificationError.value = "SHA-256 verification failed — corrupted optical frames discarded"
+                }
+            } else {
+                _isShaVerified.value = false
+                _verificationError.value = null
+                _completedFile.value = target
+            }
         } catch (t: Throwable) {
             Log.e("LightDropVM", "Failed assembling optical frames", t)
+            _verificationError.value = t.message ?: "Failed assembling optical frames"
         }
     }
 
@@ -229,6 +252,8 @@ class LightDropViewModel @Inject constructor(
         _receivedFrames.value = emptyMap()
         _totalFramesExpected.value = 0
         _completedFile.value = null
+        _isShaVerified.value = false
+        _verificationError.value = null
     }
 
     override fun onCleared() {

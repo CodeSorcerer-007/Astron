@@ -26,10 +26,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,22 +61,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.astron.app.R
 import com.astron.app.core.model.SessionState
 import com.astron.app.ui.components.CosmicStarfield
 import com.astron.app.ui.components.IncomingTransferDialog
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
-import com.astron.app.ui.theme.EmeraldVerified
+import com.astron.app.ui.theme.ErrorAccent
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.SurfaceSubtle
 import com.astron.app.ui.theme.TextPrimary
 import com.astron.app.ui.theme.TextSecondary
+import com.astron.app.ui.theme.VerifiedAccent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,28 +96,52 @@ fun ReceiveScreen(
     val qrBitmap by viewModel.qrBitmap.collectAsState()
     val isHotspotMode by viewModel.isHotspotMode.collectAsState()
     val hotspotConfig by viewModel.hotspotConfig.collectAsState()
+    val wifiDirectGroup by viewModel.wifiDirectGroup.collectAsState()
+    val hotspotError by viewModel.hotspotError.collectAsState()
 
     val context = LocalContext.current
     val activity = context as? Activity
     val hapticManager = remember { HapticFeedbackManager(context) }
+    val isHceReady = remember { NfcManager.isHceSupported(context) }
+    val isNfcReady = remember { NfcManager.isNfcAvailable(context) }
+    val accent = CosmicAccent
 
     LaunchedEffect(Unit) {
         viewModel.startReceiver()
     }
 
-    LaunchedEffect(qrBitmap, isHotspotMode, hotspotConfig) {
+    LaunchedEffect(qrBitmap, isHotspotMode, hotspotConfig, wifiDirectGroup) {
         if (activity != null) {
             val config = hotspotConfig
+            val p2pGroup = wifiDirectGroup
             val name = deviceName.ifBlank { NetworkUtils.getDefaultDeviceName() }
-            val nfcPayload = NfcPairingPayload(
-                deviceName = name,
-                hostIp = if (isHotspotMode && config != null) config.ipAddress else (viewModel.localIp ?: "127.0.0.1"),
-                port = PairingUtils.DEFAULT_PORT,
-                sessionToken = "",
-                transportType = if (isHotspotMode) "HOTSPOT" else "LAN",
-                hotspotSsid = if (isHotspotMode) config?.ssid else null,
-                hotspotPass = if (isHotspotMode) config?.passphrase else null
-            )
+            val nfcPayload = when {
+                isHotspotMode && config != null -> NfcPairingPayload(
+                    deviceName = name,
+                    hostIp = config.ipAddress,
+                    port = PairingUtils.DEFAULT_PORT,
+                    sessionToken = "",
+                    transportType = "HOTSPOT",
+                    hotspotSsid = config.ssid,
+                    hotspotPass = config.passphrase
+                )
+                p2pGroup != null -> NfcPairingPayload(
+                    deviceName = name,
+                    hostIp = p2pGroup.goIpAddress,
+                    port = PairingUtils.DEFAULT_PORT,
+                    sessionToken = "",
+                    transportType = "WIFI_DIRECT",
+                    hotspotSsid = p2pGroup.groupName,
+                    hotspotPass = p2pGroup.passphrase
+                )
+                else -> NfcPairingPayload(
+                    deviceName = name,
+                    hostIp = viewModel.localIp ?: "127.0.0.1",
+                    port = PairingUtils.DEFAULT_PORT,
+                    sessionToken = "",
+                    transportType = "LAN"
+                )
+            }
             NfcManager.setupNdefPush(activity, nfcPayload)
         }
     }
@@ -179,12 +212,43 @@ fun ReceiveScreen(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
                 )
+            },
+            bottomBar = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(SurfaceLight)
+                            .border(1.dp, BorderLight, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(if (viewModel.localIp != null) VerifiedAccent else TextSecondary, CircleShape)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "IP: ${viewModel.localIp ?: "Offline"} • Port: 52737",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
             }
         ) { padding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -205,14 +269,14 @@ fun ReceiveScreen(
                         modifier = Modifier
                             .size(52.dp)
                             .clip(CircleShape)
-                            .background(CosmicCyan.copy(alpha = 0.12f))
-                            .border(1.5.dp, CosmicCyan, CircleShape),
+                            .background(accent.copy(alpha = 0.14f))
+                            .border(1.5.dp, accent, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (isHotspotMode) Icons.Default.WifiTethering else Icons.Default.Wifi,
+                            imageVector = if (isHotspotMode || wifiDirectGroup != null) Icons.Default.WifiTethering else Icons.Default.Wifi,
                             contentDescription = "Broadcasting Beacon",
-                            tint = CosmicCyan,
+                            tint = accent,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -228,10 +292,10 @@ fun ReceiveScreen(
                 )
 
                 Text(
-                    text = if (isHotspotMode) {
-                        "Broadcasting direct peer-to-peer Wi-Fi hotspot"
-                    } else {
-                        "Nearby senders can discover this device on the local network"
+                    text = when {
+                        isHotspotMode -> "Broadcasting direct peer-to-peer Wi-Fi hotspot"
+                        wifiDirectGroup != null -> "Wi-Fi Direct Group Active (${wifiDirectGroup!!.groupName})"
+                        else -> "Nearby senders can discover this device on the local network"
                     },
                     color = TextSecondary,
                     fontSize = 12.sp,
@@ -245,27 +309,77 @@ fun ReceiveScreen(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (isHotspotMode) CosmicCyan.copy(alpha = 0.15f) else SurfaceLight)
-                        .border(1.dp, if (isHotspotMode) CosmicCyan else BorderLight, RoundedCornerShape(999.dp))
-                        .clickable { viewModel.toggleHotspotMode() }
+                        .background(if (isHotspotMode) accent.copy(alpha = 0.15f) else SurfaceLight)
+                        .border(1.dp, if (isHotspotMode) accent else BorderLight, RoundedCornerShape(999.dp))
+                        .clickable(role = Role.Switch) { viewModel.toggleHotspotMode() }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = if (isHotspotMode) Icons.Default.WifiTethering else Icons.Default.Wifi,
-                        contentDescription = "Hotspot Toggle",
-                        tint = if (isHotspotMode) CosmicCyan else TextSecondary,
+                        contentDescription = null,
+                        tint = if (isHotspotMode) accent else TextSecondary,
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = if (isHotspotMode) "Hotspot Mode Active (${hotspotConfig?.ssid ?: "Starting..."})" else "No Wi-Fi? Switch to Direct Hotspot",
-                        color = if (isHotspotMode) CosmicCyan else TextPrimary,
+                        color = if (isHotspotMode) accent else TextPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
+                }
+
+                if (!hotspotError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ErrorAccent.copy(alpha = 0.1f))
+                            .border(1.dp, ErrorAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = "Hotspot Error",
+                                tint = ErrorAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = hotspotError!!,
+                                color = TextPrimary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { viewModel.clearHotspotError() },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss error",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(R.string.receive_wifi_direct_fallback),
+                            color = accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button) { viewModel.activateWifiDirectFallback() }
+                                .padding(vertical = 4.dp, horizontal = 6.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -314,12 +428,16 @@ fun ReceiveScreen(
 
                         Text(
                             text = "Scan to Pair Instantly",
-                            color = CosmicCyan,
+                            color = accent,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (isHotspotMode) "Sender scans this QR to auto-join hotspot & pair" else "Sender scans this QR with their camera to connect directly",
+                            text = when {
+                                isHotspotMode -> "Sender scans this QR to auto-join hotspot & pair"
+                                wifiDirectGroup != null -> "Sender scans this QR to join Wi-Fi Direct group & pair"
+                                else -> "Sender scans this QR with their camera to connect directly"
+                            },
                             color = TextSecondary,
                             fontSize = 11.sp,
                             textAlign = TextAlign.Center,
@@ -329,37 +447,17 @@ fun ReceiveScreen(
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
-                            text = "📱 NFC Tap-to-Pair Active • Hold phones back-to-back",
-                            color = CosmicCyan.copy(alpha = 0.85f),
+                            text = when {
+                                isHceReady -> stringResource(R.string.nfc_hce_ready_status)
+                                isNfcReady -> stringResource(R.string.nfc_reader_only_status)
+                                else -> stringResource(R.string.nfc_unavailable_status)
+                            },
+                            color = if (isHceReady || isNfcReady) accent else TextSecondary,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
                         )
                     }
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                // IP Address & Port pill
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(SurfaceLight)
-                        .border(1.dp, BorderLight, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(if (viewModel.localIp != null) EmeraldVerified else TextSecondary, CircleShape)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "IP: ${viewModel.localIp ?: "Offline"} • Port: 52737",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

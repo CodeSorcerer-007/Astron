@@ -16,14 +16,46 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            val ksPath = providers.environmentVariable("ASTRON_KEYSTORE_PATH").orNull
+                ?: providers.gradleProperty("astron.keystorePath").orNull
+            val ksPass = providers.environmentVariable("ASTRON_KEYSTORE_PASSWORD").orNull
+                ?: providers.gradleProperty("astron.keystorePassword").orNull
+            val ksAlias = providers.environmentVariable("ASTRON_KEY_ALIAS").orNull
+                ?: providers.gradleProperty("astron.keyAlias").orNull
+            val ksKeyPass = providers.environmentVariable("ASTRON_KEY_PASSWORD").orNull
+                ?: providers.gradleProperty("astron.keyPassword").orNull
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists() && !ksPass.isNullOrBlank() && !ksAlias.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = ksKeyPass ?: ksPass
+            }
+        }
     }
 
     buildTypes {
         release {
+            val releaseSigning = signingConfigs.getByName("release")
+            signingConfig = if (releaseSigning.storeFile != null) {
+                releaseSigning
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+
+    lint {
+        abortOnError = true
+        warningsAsErrors = false
+        checkDependencies = false
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

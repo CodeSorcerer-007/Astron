@@ -14,6 +14,7 @@ import com.astron.app.core.model.TransportType
 import com.astron.app.core.security.CryptoManager
 import com.astron.app.core.storage.DuplicateDetector
 import com.astron.app.core.storage.StorageManager
+import com.astron.app.core.util.NetworkUtils
 import com.astron.app.core.util.SoundFeedbackManager
 import com.astron.app.data.HistoryRepository
 import com.astron.app.data.PreferencesRepository
@@ -32,11 +33,14 @@ import com.astron.app.transport.webdrop.WebDropServer
 import com.astron.app.transport.ble.BleBeaconManager
 import com.astron.app.transport.upnp.UpnpPortMapper
 import com.astron.app.transport.multicast.MulticastGroupManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.io.File
 import java.util.UUID
@@ -131,6 +136,8 @@ class TransferEngine(
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var activeJob: Job? = null
     private var isCancelledFlag = false
+    @Volatile
+    private var lastTransportFailureReason: String? = null
 
     override fun close() {
         activeJob?.cancel()
@@ -310,6 +317,26 @@ class TransferEngine(
     }
 
     /**
+     * Releases conflicting P2P/NAN radio locks (Wi-Fi Aware and Wi-Fi Direct discovery)
+     * before activating Local-Only Hotspot on single-concurrency Wi-Fi chips.
+     */
+    fun prepareForDirectHotspot() {
+        wifiAwareTransport.stop()
+        wifiDirectManager.teardown()
+    }
+
+    fun resumeAwareAndDiscoveryAfterHotspot() {
+        if (wifiAwareTransport.isAvailable()) {
+            scope.launch(Dispatchers.IO) {
+                val deviceName = preferencesRepository.deviceNameFlow.first()
+                wifiAwareTransport.attach(onAttached = {
+                    wifiAwareTransport.startAdvertising(deviceName)
+                })
+            }
+        }
+    }
+
+    /**
      * Registers a known peer discovered via NFC tap-to-pair, QR scan, or Wi-Fi Direct.
      */
     fun registerDiscoveredPeer(peer: PeerDevice) {
@@ -331,21 +358,25 @@ class TransferEngine(
         activeJob?.cancel()
         activeJob = scope.launch(Dispatchers.IO) {
             val deviceName = preferencesRepository.deviceNameFlow.first()
-            val manifestItems = items.map {
+            val itemsWithHashes = items.map { item ->
+                val computedSha = item.checksumSha256 ?: computeItemSha256(item)
+                if (computedSha != null) item.copy(checksumSha256 = computedSha) else item
+            }
+            val manifestItems = itemsWithHashes.map {
                 ManifestItem(
                     id = it.id,
                     name = it.name,
                     size = it.size,
                     mimeType = it.mimeType,
                     relativePath = it.relativePath,
-                    checksumSha256 = null // computed on stream
+                    checksumSha256 = it.checksumSha256
                 )
             }
             val manifest = TransferManifest(
                 sessionId = sessionId,
                 senderDeviceId = UUID.randomUUID().toString(),
                 senderDeviceName = deviceName,
-                totalFiles = items.size,
+                totalFiles = itemsWithHashes.size,
                 totalBytes = totalBytes,
                 items = manifestItems
             )
@@ -356,7 +387,7 @@ class TransferEngine(
                 peer = peer,
                 transport = peer.transportType,
                 manifest = manifest,
-                items = items,
+                items = itemsWithHashes,
                 totalBytes = totalBytes,
                 state = SessionState.CONNECTING
             )
@@ -369,7 +400,7 @@ class TransferEngine(
                 direction = TransferDirection.SEND,
                 peer = peer,
                 manifest = manifest,
-                items = items
+                items = itemsWithHashes
             )
 
             val priority = preferencesRepository.transferPriorityFlow.first()
@@ -381,144 +412,48 @@ class TransferEngine(
             soundFeedbackManager.playTransferStart(soundEnabled)
 
             // Orchestrated multi-transport dispatch
+            lastTransportFailureReason = null
             val success = when (peer.transportType) {
                 TransportType.INTERNET_RELAY -> {
-                    internetRelayTransport.sendViaRelay(
-                        pairingCode = peer.hostAddress.ifBlank { "astron-${peer.id.take(6)}" },
-                        manifest = manifest,
-                        items = items,
-                        onProgress = { transferred, total, activeFileName ->
-                            updateThroughputAndProgress(transferred, total, activeFileName, peer.name)
-                        },
-                        onFileVerified = { fileId ->
-                            markFileVerified(fileId)
-                        },
-                        isCancelled = { isCancelledFlag },
-                        awaitUnpause = { awaitUnpause() }
-                    )
-                }
-
-                TransportType.BLUETOOTH, TransportType.BLE_BEACON -> {
-                    val targetDevice = bluetoothTransport.getPairedDevices().find { it.address.equals(peer.hostAddress, ignoreCase = true) }
-                        ?: bluetoothTransport.discoveredDevices.value.find { it.address.equals(peer.hostAddress, ignoreCase = true) }
-                        ?: bluetoothTransport.getRemoteDevice(peer.hostAddress)
-
-                    if (targetDevice != null) {
-                        val socket = bluetoothTransport.connectToDevice(targetDevice)
-                        if (socket != null) {
-                            var allOk = true
-                            var totalBytesSent = 0L
-                            for (item in items) {
-                                if (isCancelledFlag) break
-                                val stream = try {
-                                    val uri = item.uri ?: android.net.Uri.parse(item.uriString)
-                                    storageManager.openInputStreamAtOffset(uri, 0L)
-                                } catch (_: Exception) {
-                                    item.realFilePath?.let { File(it).takeIf { f -> f.exists() }?.inputStream() }
-                                }
-
-                                if (stream == null) {
-                                    allOk = false
-                                    continue
-                                }
-                                val ok = stream.use { inStream ->
-                                    bluetoothTransport.sendStream(
-                                        socket = socket,
-                                        data = inStream,
-                                        totalBytes = item.size,
-                                        sessionToken = sessionId,
-                                        fileName = item.name,
-                                        onProgress = { bytes ->
-                                            updateThroughputAndProgress(totalBytesSent + bytes, totalBytes, item.name, peer.name)
-                                        },
-                                        isActive = { !isCancelledFlag }
-                                    )
-                                }
-                                totalBytesSent += item.size
-                                if (!ok) allOk = false
-                                markFileVerified(item.id)
-                            }
-                            bluetoothTransport.disconnect()
-                            allOk
-                        } else false
-                    } else false
-                }
-
-                TransportType.MULTICAST_GROUP -> {
-                    var groupOk = false
-                    multicastGroupManager.startGroupBroadcast(
-                        manifest = manifest,
-                        items = items,
-                        onProgress = { transferred, total, activeFileName ->
-                            updateThroughputAndProgress(transferred, total, activeFileName, "Multicast Group")
-                        },
-                        onComplete = { ok ->
-                            groupOk = ok
-                        }
-                    )
-                    if (groupOk) {
-                        items.forEach { markFileVerified(it.id) }
-                    }
-                    groupOk
-                }
-
-                TransportType.USB_OTG -> {
-                    val drive = usbOtgManager.attachedDrives.value.find { it.id == peer.id }
-                        ?: usbOtgManager.attachedDrives.value.firstOrNull()
-                    if (drive != null) {
-                        usbOtgManager.exportFilesToUsb(
-                            targetDrive = drive,
-                            items = items,
+                    val relayHost = preferencesRepository.relayHostFlow.first().trim()
+                    val relayPort = preferencesRepository.relayPortFlow.first()
+                    if (relayHost.isBlank()) {
+                        lastTransportFailureReason =
+                            "No remote relay host configured. Open Settings > Remote Internet Relay to enter your server host."
+                        false
+                    } else {
+                        val ok = internetRelayTransport.sendViaRelay(
+                            relayHost = relayHost,
+                            relayPort = relayPort,
+                            pairingCode = peer.hostAddress.ifBlank { "astron-${peer.id.take(6)}" },
+                            manifest = manifest,
+                            items = itemsWithHashes,
                             onProgress = { transferred, total, activeFileName ->
-                                updateThroughputAndProgress(transferred, total, activeFileName, drive.name)
+                                updateThroughputAndProgress(transferred, total, activeFileName, peer.name)
                             },
-                            onFileCompleted = { fileId ->
+                            onFileVerified = { fileId ->
                                 markFileVerified(fileId)
                             },
-                            isCancelled = { isCancelledFlag }
+                            isCancelled = { isCancelledFlag },
+                            awaitUnpause = { awaitUnpause() }
                         )
-                    } else false
+                        if (!ok) {
+                            val relayState = internetRelayTransport.connectionState.value
+                            if (relayState is com.astron.app.transport.internet.RelayConnectionState.Error) {
+                                lastTransportFailureReason = relayState.message
+                            }
+                        }
+                        ok
+                    }
                 }
 
-                TransportType.OPTICAL_LIGHT -> {
-                    var allOk = true
-                    var totalSent = 0L
-                    for (item in items) {
-                        if (isCancelledFlag) break
-                        val file = item.realFilePath?.let { File(it) }
-                        val frames = if (file != null && file.exists()) {
-                            lightDropManager.encodeFileToFrames(file)
-                        } else {
-                            val sampleBytes = item.name.toByteArray(Charsets.UTF_8)
-                            lightDropManager.encodeBytesToFrames(sampleBytes)
-                        }
-                        for (frame in frames) {
-                            if (isCancelledFlag) break
-                            totalSent += frame.payload.size
-                            updateThroughputAndProgress(totalSent, totalBytes, item.name, "Optical LightDrop")
-                        }
-                        markFileVerified(item.id)
-                    }
-                    allOk
-                }
-
-                TransportType.HOTSPOT, TransportType.WIFI_DIRECT -> {
-                    // Auto-join hotspot or Wi-Fi Direct SoftAP if credentials provided
-                    if (!peer.hotspotSsid.isNullOrBlank() && !peer.hotspotPass.isNullOrBlank()) {
-                        val connectLatch = kotlinx.coroutines.CompletableDeferred<Boolean>()
-                        hotspotManager.connectToHotspot(
-                            ssid = peer.hotspotSsid,
-                            passphrase = peer.hotspotPass,
-                            onConnected = { connectLatch.complete(true) },
-                            onFailed = { connectLatch.complete(false) }
-                        )
-                        kotlinx.coroutines.withTimeoutOrNull(8_000L) { connectLatch.await() }
-                    }
-                    try {
+                TransportType.BLE_BEACON -> {
+                    val isIpv4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""").matches(peer.hostAddress)
+                    if (isIpv4) {
                         lanTransport.sendFiles(
                             peer = peer,
                             manifest = manifest,
-                            items = items,
+                            items = itemsWithHashes,
                             priority = priority,
                             onProgress = { transferred, total, activeFileName ->
                                 updateThroughputAndProgress(transferred, total, activeFileName, peer.name)
@@ -529,19 +464,205 @@ class TransferEngine(
                             isCancelled = { isCancelledFlag },
                             awaitUnpause = { awaitUnpause() }
                         )
-                    } finally {
-                        if (!peer.hotspotSsid.isNullOrBlank()) {
+                    } else {
+                        val btOk = sendOverBluetoothClassic(peer, itemsWithHashes, sessionId, totalBytes)
+                        if (!btOk && lastTransportFailureReason == null) {
+                            lastTransportFailureReason =
+                                "BLE beacon '${peer.name}' has no reachable Wi-Fi IP or paired Bluetooth Classic socket."
+                        }
+                        btOk
+                    }
+                }
+
+                TransportType.BLUETOOTH -> {
+                    sendOverBluetoothClassic(peer, itemsWithHashes, sessionId, totalBytes)
+                }
+
+                TransportType.MULTICAST_GROUP -> {
+                    var groupOk = false
+                    multicastGroupManager.startGroupBroadcast(
+                        manifest = manifest,
+                        items = itemsWithHashes,
+                        onProgress = { transferred, total, activeFileName ->
+                            updateThroughputAndProgress(transferred, total, activeFileName, "Multicast Group")
+                        },
+                        onComplete = { ok ->
+                            groupOk = ok
+                        }
+                    )
+                    if (groupOk) {
+                        itemsWithHashes.forEach { markFileVerified(it.id) }
+                    } else {
+                        lastTransportFailureReason = multicastGroupManager.status.value.lastError
+                            ?: "No receivers joined the Wi-Fi multicast group"
+                    }
+                    groupOk
+                }
+
+                TransportType.USB_OTG -> {
+                    val drive = usbOtgManager.attachedDrives.value.find { it.id == peer.id }
+                        ?: usbOtgManager.attachedDrives.value.firstOrNull()
+                    if (drive != null) {
+                        val ok = usbOtgManager.exportFilesToUsb(
+                            targetDrive = drive,
+                            items = itemsWithHashes,
+                            onProgress = { transferred, total, activeFileName ->
+                                updateThroughputAndProgress(transferred, total, activeFileName, drive.name)
+                            },
+                            onFileCompleted = { fileId ->
+                                markFileVerified(fileId)
+                            },
+                            isCancelled = { isCancelledFlag }
+                        )
+                        if (!ok) {
+                            val usbState = usbOtgManager.otgState.value
+                            if (usbState is com.astron.app.transport.usb.UsbOtgState.Error) {
+                                lastTransportFailureReason = usbState.message
+                            }
+                        }
+                        ok
+                    } else {
+                        lastTransportFailureReason = "No writable USB OTG drive attached"
+                        false
+                    }
+                }
+
+                TransportType.OPTICAL_LIGHT -> {
+                    lastTransportFailureReason =
+                        "Optical Light Drop transfers require opening the Light Drop screen to stream QR frames to the receiver camera."
+                    false
+                }
+
+                TransportType.HOTSPOT -> {
+                    val connected = if (!peer.hotspotSsid.isNullOrBlank() && !peer.hotspotPass.isNullOrBlank()) {
+                        val connectLatch = CompletableDeferred<Boolean>()
+                        hotspotManager.connectToHotspot(
+                            ssid = peer.hotspotSsid,
+                            passphrase = peer.hotspotPass,
+                            onConnected = { connectLatch.complete(true) },
+                            onFailed = { connectLatch.complete(false) }
+                        )
+                        withTimeoutOrNull(18_000L) { connectLatch.await() } ?: false
+                    } else {
+                        true
+                    }
+                    if (!connected) {
+                        hotspotManager.disconnectFromHotspot()
+                        lastTransportFailureReason =
+                            "Could not connect to Direct Hotspot '${peer.hotspotSsid}'. Confirm the receiver hotspot is active."
+                        false
+                    } else {
+                        try {
+                            lanTransport.sendFiles(
+                                peer = peer,
+                                manifest = manifest,
+                                items = itemsWithHashes,
+                                priority = priority,
+                                onProgress = { transferred, total, activeFileName ->
+                                    updateThroughputAndProgress(transferred, total, activeFileName, peer.name)
+                                },
+                                onFileVerified = { fileId ->
+                                    markFileVerified(fileId)
+                                },
+                                isCancelled = { isCancelledFlag },
+                                awaitUnpause = { awaitUnpause() }
+                            )
+                        } finally {
+                            if (!peer.hotspotSsid.isNullOrBlank()) {
+                                hotspotManager.disconnectFromHotspot()
+                            }
+                        }
+                    }
+                }
+
+                TransportType.WIFI_DIRECT -> {
+                    if (!peer.hotspotSsid.isNullOrBlank() && !peer.hotspotPass.isNullOrBlank()) {
+                        val connectLatch = CompletableDeferred<Boolean>()
+                        hotspotManager.connectToHotspot(
+                            ssid = peer.hotspotSsid,
+                            passphrase = peer.hotspotPass,
+                            onConnected = { connectLatch.complete(true) },
+                            onFailed = { connectLatch.complete(false) }
+                        )
+                        val connected = withTimeoutOrNull(18_000L) { connectLatch.await() } ?: false
+                        if (!connected) {
                             hotspotManager.disconnectFromHotspot()
+                            lastTransportFailureReason =
+                                "Could not join Wi-Fi Direct group '${peer.hotspotSsid}'."
+                            false
+                        } else {
+                            try {
+                                lanTransport.sendFiles(
+                                    peer = peer,
+                                    manifest = manifest,
+                                    items = itemsWithHashes,
+                                    priority = priority,
+                                    onProgress = { transferred, total, activeFileName ->
+                                        updateThroughputAndProgress(transferred, total, activeFileName, peer.name)
+                                    },
+                                    onFileVerified = { fileId -> markFileVerified(fileId) },
+                                    isCancelled = { isCancelledFlag },
+                                    awaitUnpause = { awaitUnpause() }
+                                )
+                            } finally {
+                                hotspotManager.disconnectFromHotspot()
+                            }
+                        }
+                    } else {
+                        val resolvedGoIp = wifiDirectManager.connectAndAwaitIp(peer.id, timeoutMs = 15_000L)
+                        if (resolvedGoIp.isNullOrBlank()) {
+                            lastTransportFailureReason =
+                                "Wi-Fi Direct peer '${peer.name}' did not establish a P2P group connection."
+                            false
+                        } else {
+                            lanTransport.sendFiles(
+                                peer = peer.copy(hostAddress = resolvedGoIp),
+                                manifest = manifest,
+                                items = itemsWithHashes,
+                                priority = priority,
+                                onProgress = { transferred, total, activeFileName ->
+                                    updateThroughputAndProgress(transferred, total, activeFileName, peer.name)
+                                },
+                                onFileVerified = { fileId -> markFileVerified(fileId) },
+                                isCancelled = { isCancelledFlag },
+                                awaitUnpause = { awaitUnpause() }
+                            )
+                        }
+                    }
+                }
+
+                TransportType.WIFI_AWARE -> {
+                    val nanEndpoint = wifiAwareTransport.establishDataPath(peer.id, peer.port)
+                    if (nanEndpoint == null) {
+                        lastTransportFailureReason =
+                            "Wi-Fi Aware NAN data-path could not be established with ${peer.name}."
+                        false
+                    } else {
+                        try {
+                            lanTransport.sendFiles(
+                                peer = peer.copy(hostAddress = nanEndpoint.first, port = nanEndpoint.second),
+                                manifest = manifest,
+                                items = itemsWithHashes,
+                                priority = priority,
+                                onProgress = { transferred, total, activeFileName ->
+                                    updateThroughputAndProgress(transferred, total, activeFileName, peer.name)
+                                },
+                                onFileVerified = { fileId -> markFileVerified(fileId) },
+                                isCancelled = { isCancelledFlag },
+                                awaitUnpause = { awaitUnpause() }
+                            )
+                        } finally {
+                            wifiAwareTransport.releaseDataPath()
                         }
                     }
                 }
 
                 else -> {
-                    // LOCAL_WIFI, WIFI_DIRECT, WIFI_AWARE, UPNP_DIRECT
+                    // LOCAL_WIFI, UPNP_DIRECT
                     lanTransport.sendFiles(
                         peer = peer,
                         manifest = manifest,
-                        items = items,
+                        items = itemsWithHashes,
                         priority = priority,
                         onProgress = { transferred, total, activeFileName ->
                             updateThroughputAndProgress(transferred, total, activeFileName, peer.name)
@@ -598,16 +719,21 @@ class TransferEngine(
                 }
             } else {
                 TransferForegroundService.stop(context)
+                val failureReason = if (isCancelledFlag) {
+                    "Transfer cancelled"
+                } else {
+                    lastTransportFailureReason ?: "Connection lost or transfer interrupted"
+                }
                 if (!isCancelledFlag) {
                     AstronNotificationHelper.showTransferFailedNotification(
                         context = context,
                         peerName = peer.name,
-                        reason = "Connection lost or transfer interrupted"
+                        reason = failureReason
                     )
                 }
                 persistenceManager?.markSessionCancelled(sessionId)
                 val finalState = if (isCancelledFlag) SessionState.CANCELLED else SessionState.FAILED
-                _currentSession.update { it?.copy(state = finalState) }
+                _currentSession.update { it?.copy(state = finalState, errorMessage = failureReason) }
                 historyRepository.addRecord(
                     TransferHistoryRecord(
                         id = sessionId,
@@ -618,18 +744,82 @@ class TransferEngine(
                         timestamp = System.currentTimeMillis(),
                         durationMs = duration,
                         status = if (isCancelledFlag) "Cancelled" else "Failed",
-                        transportType = peer.transportType
+                        transportType = peer.transportType,
+                        failureReason = if (isCancelledFlag) null else failureReason
                     )
                 )
             }
         }
     }
 
-    private fun markFileVerified(fileId: String) {
+    private suspend fun sendOverBluetoothClassic(
+        peer: PeerDevice,
+        items: List<TransferItem>,
+        sessionId: String,
+        totalBytes: Long
+    ): Boolean {
+        val targetDevice = bluetoothTransport.getPairedDevices().find { it.address.equals(peer.hostAddress, ignoreCase = true) }
+            ?: bluetoothTransport.discoveredDevices.value.find { it.address.equals(peer.hostAddress, ignoreCase = true) }
+            ?: bluetoothTransport.getRemoteDevice(peer.hostAddress)
+        if (targetDevice == null) {
+            lastTransportFailureReason = "Bluetooth device '${peer.name}' is unreachable or not paired."
+            return false
+        }
+        val socket = bluetoothTransport.connectToDevice(targetDevice)
+        if (socket == null) {
+            lastTransportFailureReason = "Failed to open Bluetooth RFCOMM socket with '${peer.name}'."
+            return false
+        }
+        var allOk = true
+        var totalBytesSent = 0L
+        for (item in items) {
+            if (isCancelledFlag) break
+            val stream = try {
+                val uri = item.uri ?: android.net.Uri.parse(item.uriString)
+                storageManager.openInputStreamAtOffset(uri, 0L)
+            } catch (_: Exception) {
+                item.realFilePath?.let { File(it).takeIf { f -> f.exists() }?.inputStream() }
+            }
+
+            if (stream == null) {
+                lastTransportFailureReason = "Unable to read ${item.name} for Bluetooth send."
+                allOk = false
+                continue
+            }
+            val ok = stream.use { inStream ->
+                bluetoothTransport.sendStream(
+                    socket = socket,
+                    data = inStream,
+                    totalBytes = item.size,
+                    sessionToken = sessionId,
+                    fileName = item.name,
+                    onProgress = { bytes ->
+                        updateThroughputAndProgress(totalBytesSent + bytes, totalBytes, item.name, peer.name)
+                    },
+                    isActive = { !isCancelledFlag }
+                )
+            }
+            totalBytesSent += item.size
+            if (ok) {
+                markFileVerified(item.id, item.size)
+            } else {
+                allOk = false
+                lastTransportFailureReason = "Bluetooth RFCOMM stream interrupted while sending ${item.name}."
+            }
+        }
+        bluetoothTransport.disconnect()
+        return allOk
+    }
+
+    private fun markFileVerified(fileId: String, verifiedBytes: Long = 0L) {
+        var resolvedBytes = verifiedBytes
         _currentSession.update { current ->
             if (current == null) return@update null
             val updatedItems = current.items.map { item ->
-                if (item.id == fileId) item.copy(status = ItemStatus.COMPLETED) else item
+                if (item.id == fileId) {
+                    if (resolvedBytes <= 0L) resolvedBytes = item.size
+                    item.copy(status = ItemStatus.COMPLETED, transferredBytes = item.size)
+                } else item
             }
             current.copy(
                 items = updatedItems,
@@ -637,7 +827,7 @@ class TransferEngine(
             )
         }
         scope.launch(Dispatchers.IO) {
-            persistenceManager?.markFileCompleted(fileId, true)
+            persistenceManager?.markFileCompleted(fileId, true, resolvedBytes)
         }
     }
 
@@ -651,69 +841,159 @@ class TransferEngine(
             val deviceName = preferencesRepository.deviceNameFlow.first()
             lanTransport.startAdvertising(deviceName)
 
-            // Broadcast BLE Beacon so nearby senders discover us even with screen off
+            // Broadcast BLE Beacon with current IPv4 so nearby senders discover us even with screen off
             if (bleBeaconManager.isAdvertisingSupported()) {
-                bleBeaconManager.startBeacon(deviceName)
+                bleBeaconManager.startBeacon(
+                    deviceName = deviceName,
+                    ipv4Address = com.astron.app.core.util.NetworkUtils.getLocalIpAddress()
+                )
             }
 
-            // Wi-Fi Aware NAN Advertising
-            if (wifiAwareTransport.isAvailable()) {
+            // Wi-Fi Aware NAN Advertising (skipped when Direct Hotspot needs exclusive P2P/AP radio)
+            if (!hotspotManager.isHotspotRunning.value && wifiAwareTransport.isAvailable()) {
                 wifiAwareTransport.attach(onAttached = { wifiAwareTransport.startAdvertising(deviceName) })
             }
 
-            // Attempt direct WAN port mapping via UPnP
-            try {
-                CoroutineScope(Dispatchers.IO).launch {
-                    upnpPortMapper.openPortMapping()
+            coroutineScope {
+                // Attempt direct WAN port mapping via UPnP inside structured child scope
+                launch(Dispatchers.IO) {
+                    try {
+                        upnpPortMapper.openPortMapping()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {}
                 }
-            } catch (_: Throwable) {}
 
-            // Bluetooth RFCOMM Server listener loop
-            if (bluetoothTransport.isAvailable()) {
-                scope.launch(Dispatchers.IO) {
-                    while (isActive && !isCancelledFlag) {
-                        val socket = bluetoothTransport.startServer(timeoutMs = 120_000L) ?: continue
-                        try {
-                            var currentFileName = "Bluetooth File"
-                            var expectedTotal = 0L
-                            val receiveResult = bluetoothTransport.receiveStreamToFile(
-                                socket = socket,
-                                storageManager = storageManager,
-                                sessionTokenFallback = "astron-bt",
-                                onFileHeaderReceived = { fname, total ->
-                                    currentFileName = fname
-                                    expectedTotal = total
-                                    updateThroughputAndProgress(0L, total, fname, "Bluetooth Peer")
-                                },
-                                onProgress = { transferred ->
-                                    updateThroughputAndProgress(transferred, expectedTotal, currentFileName, "Bluetooth Peer")
-                                },
-                                isActive = { !isCancelledFlag }
-                            )
-                            if (receiveResult != null) {
-                                soundFeedbackManager.playTransferSuccess()
-                                historyRepository.recordTransfer(
-                                    fileName = receiveResult.fileName,
-                                    fileSize = receiveResult.bytesReceived,
-                                    peerName = "Bluetooth Peer",
-                                    direction = TransferDirection.RECEIVE,
-                                    transportType = TransportType.BLUETOOTH,
-                                    success = true
+                // Bluetooth RFCOMM Server listener loop bound to activeJob lifecycle
+                if (bluetoothTransport.isAvailable()) {
+                    launch(Dispatchers.IO) {
+                        while (isActive && !isCancelledFlag) {
+                            val socket = bluetoothTransport.startServer(timeoutMs = 120_000L) ?: continue
+                            try {
+                                var currentFileName = "Bluetooth File"
+                                var expectedTotal = 0L
+                                val receiveResult = bluetoothTransport.receiveStreamToFile(
+                                    socket = socket,
+                                    storageManager = storageManager,
+                                    sessionTokenFallback = "astron-bt",
+                                    onFileHeaderReceived = { fname, total ->
+                                        currentFileName = fname
+                                        expectedTotal = total
+                                        updateThroughputAndProgress(0L, total, fname, "Bluetooth Peer")
+                                    },
+                                    onProgress = { transferred ->
+                                        updateThroughputAndProgress(transferred, expectedTotal, currentFileName, "Bluetooth Peer")
+                                    },
+                                    isActive = { !isCancelledFlag }
                                 )
+                                if (receiveResult != null) {
+                                    soundFeedbackManager.playTransferSuccess()
+                                    historyRepository.recordTransfer(
+                                        fileName = receiveResult.fileName,
+                                        fileSize = receiveResult.bytesReceived,
+                                        peerName = "Bluetooth Peer",
+                                        direction = TransferDirection.RECEIVE,
+                                        transportType = TransportType.BLUETOOTH,
+                                        success = true
+                                    )
+                                }
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Bluetooth RFCOMM receive error", e)
+                            } finally {
+                                try { socket.close() } catch (_: Exception) {}
                             }
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Bluetooth RFCOMM receive error", e)
-                        } finally {
-                            try { socket.close() } catch (_: Exception) {}
                         }
                     }
                 }
-            }
 
-            // Multicast Group Receiver listener loop
-            scope.launch(Dispatchers.IO) {
-                multicastGroupManager.startGroupReceiver(
-                    onManifestReceived = { manifest ->
+                // Multicast Group Receiver listener loop bound to activeJob lifecycle
+                launch(Dispatchers.IO) {
+                    multicastGroupManager.startGroupReceiver(
+                        onManifestReceived = { manifest ->
+                            _currentSession.update { current ->
+                                current?.copy(
+                                    manifest = manifest,
+                                    totalBytes = manifest.totalBytes,
+                                    items = manifest.items.map {
+                                        TransferItem(
+                                            id = it.id,
+                                            name = it.name,
+                                            size = it.size,
+                                            mimeType = it.mimeType,
+                                            checksumSha256 = it.checksumSha256,
+                                            relativePath = it.relativePath
+                                        )
+                                    },
+                                    state = SessionState.TRANSFERRING
+                                )
+                            }
+                        },
+                        onProgress = { transferred, total, activeFileName ->
+                            updateThroughputAndProgress(transferred, total, activeFileName, "Multicast Broadcaster")
+                        },
+                        onFileFinished = { fileId, completedFile ->
+                            markFileVerified(fileId, completedFile.length())
+                        },
+                        onComplete = { success ->
+                            val s = _currentSession.value
+                            if (s != null && s.state == SessionState.TRANSFERRING) {
+                                TransferForegroundService.stop(context)
+                                _currentSession.update {
+                                    it?.copy(
+                                        state = if (success) SessionState.COMPLETED else SessionState.FAILED,
+                                        transferredBytes = if (success) it.totalBytes else it.transferredBytes,
+                                        errorMessage = if (success) null else "Multicast packet checksum or delivery failed",
+                                        speedBytesPerSec = 0L,
+                                        etaSeconds = 0L
+                                    )
+                                }
+                                if (success) {
+                                    scope.launch {
+                                        val soundEnabled = preferencesRepository.soundEnabledFlow.first()
+                                        soundFeedbackManager.playTransferComplete(soundEnabled)
+                                    }
+                                    AstronNotificationHelper.showTransferCompleteNotification(
+                                        context = context,
+                                        peerName = s.manifest?.senderDeviceName ?: "Multicast Group",
+                                        fileCount = s.items.size,
+                                        totalBytes = s.totalBytes,
+                                        isSender = false
+                                    )
+                                    scope.launch(Dispatchers.IO) {
+                                        persistenceManager?.markSessionComplete(s.sessionId)
+                                        historyRepository.addRecord(
+                                            TransferHistoryRecord(
+                                                id = s.sessionId,
+                                                peerName = s.manifest?.senderDeviceName ?: "Multicast Group",
+                                                direction = TransferDirection.RECEIVE,
+                                                fileCount = s.items.size,
+                                                totalBytes = s.totalBytes,
+                                                timestamp = System.currentTimeMillis(),
+                                                durationMs = 0L,
+                                                status = "Completed",
+                                                transportType = TransportType.MULTICAST_GROUP
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+
+                _currentSession.value = com.astron.app.core.model.TransferSession(
+                    sessionId = UUID.randomUUID().toString(),
+                    direction = TransferDirection.RECEIVE,
+                    state = SessionState.ADVERTISING
+                )
+
+                val priority = preferencesRepository.transferPriorityFlow.first()
+
+                lanTransport.startReceiverServer(
+                    priority = priority,
+                    onIncomingRequest = { manifest ->
                         _currentSession.update { current ->
                             current?.copy(
                                 manifest = manifest,
@@ -728,211 +1008,152 @@ class TransferEngine(
                                         relativePath = it.relativePath
                                     )
                                 },
-                                state = SessionState.TRANSFERRING
+                                state = SessionState.WAITING_APPROVAL
                             )
                         }
+
+                        // Check storage space before accepting
+                        val available = storageManager.getAvailableStorageBytes()
+                        if (manifest.totalBytes > available) {
+                            val err = "Insufficient storage (${NetworkUtils.formatBytes(available)} free)"
+                            Log.w(TAG, "Not enough storage for incoming transfer: needed ${manifest.totalBytes}, free $available")
+                            _currentSession.update { it?.copy(state = SessionState.FAILED, errorMessage = err) }
+                            return@startReceiverServer false
+                        }
+
+                        val autoAccept = preferencesRepository.autoAcceptTrustedFlow.first()
+                        val soundEnabled = preferencesRepository.soundEnabledFlow.first()
+                        if (!autoAccept) {
+                            soundFeedbackManager.playIncomingAlert(soundEnabled)
+                            AstronNotificationHelper.showIncomingTransferNotification(
+                                context = context,
+                                senderName = manifest.senderDeviceName,
+                                fileCount = manifest.totalFiles,
+                                totalBytes = manifest.totalBytes
+                            )
+                        }
+                        val approved = if (autoAccept) {
+                            true
+                        } else {
+                            val result = onIncomingTransferPrompt?.invoke(manifest) ?: true
+                            AstronNotificationHelper.dismissIncomingTransferNotification(context)
+                            result
+                        }
+
+                        if (approved) {
+                            resetSpeedTracking()
+                            _currentSession.update { it?.copy(state = SessionState.TRANSFERRING, errorMessage = null) }
+                            TransferForegroundService.start(context, manifest.senderDeviceName)
+                            soundFeedbackManager.playTransferStart(soundEnabled)
+                        } else {
+                            _currentSession.update { it?.copy(state = SessionState.CANCELLED, errorMessage = "Declined by user") }
+                        }
+                        approved
                     },
                     onProgress = { transferred, total, activeFileName ->
-                        updateThroughputAndProgress(transferred, total, activeFileName, "Multicast Broadcaster")
+                        val senderName = _currentSession.value?.manifest?.senderDeviceName ?: "Sender"
+                        updateThroughputAndProgress(transferred, total, activeFileName, senderName)
                     },
-                    onFileFinished = { fileId, _ ->
-                        markFileVerified(fileId)
-                    },
-                    onComplete = { success ->
-                        val s = _currentSession.value
-                        if (s != null && s.state == SessionState.TRANSFERRING) {
-                            TransferForegroundService.stop(context)
-                            _currentSession.update {
-                                it?.copy(
-                                    state = if (success) SessionState.COMPLETED else SessionState.FAILED,
-                                    transferredBytes = it.totalBytes,
-                                    speedBytesPerSec = 0L,
-                                    etaSeconds = 0L
-                                )
+                    onFileCompleted = { fileId, completedFile, isVerified ->
+                        _currentSession.update { current ->
+                            if (current == null) return@update null
+                            val updatedItems = current.items.map { item ->
+                                if (item.id == fileId) {
+                                    item.copy(
+                                        status = if (isVerified) ItemStatus.COMPLETED else ItemStatus.FAILED,
+                                        transferredBytes = completedFile.length()
+                                    )
+                                } else item
                             }
-                            if (success) {
+                            val nextCount = current.verifiedFilesCount + (if (isVerified) 1 else 0)
+                            if (nextCount == current.items.size && current.items.isNotEmpty()) {
                                 scope.launch {
                                     val soundEnabled = preferencesRepository.soundEnabledFlow.first()
                                     soundFeedbackManager.playTransferComplete(soundEnabled)
                                 }
-                                AstronNotificationHelper.showTransferCompleteNotification(
-                                    context = context,
-                                    peerName = s.manifest?.senderDeviceName ?: "Multicast Group",
-                                    fileCount = s.items.size,
-                                    totalBytes = s.totalBytes,
-                                    isSender = false
-                                )
-                                scope.launch(Dispatchers.IO) {
-                                    persistenceManager?.markSessionComplete(s.sessionId)
-                                    historyRepository.addRecord(
-                                        TransferHistoryRecord(
-                                            id = s.sessionId,
-                                            peerName = s.manifest?.senderDeviceName ?: "Multicast Group",
-                                            direction = TransferDirection.RECEIVE,
-                                            fileCount = s.items.size,
-                                            totalBytes = s.totalBytes,
-                                            timestamp = System.currentTimeMillis(),
-                                            durationMs = 0L,
-                                            status = "Completed",
-                                            transportType = TransportType.MULTICAST_GROUP
-                                        )
-                                    )
-                                }
                             }
-                        }
-                    }
-                )
-            }
-
-            _currentSession.value = com.astron.app.core.model.TransferSession(
-                sessionId = UUID.randomUUID().toString(),
-                direction = TransferDirection.RECEIVE,
-                state = SessionState.ADVERTISING
-            )
-
-            val priority = preferencesRepository.transferPriorityFlow.first()
-
-            lanTransport.startReceiverServer(
-                priority = priority,
-                onIncomingRequest = { manifest ->
-                    _currentSession.update { current ->
-                        current?.copy(
-                            manifest = manifest,
-                            totalBytes = manifest.totalBytes,
-                            items = manifest.items.map {
-                                TransferItem(
-                                    id = it.id,
-                                    name = it.name,
-                                    size = it.size,
-                                    mimeType = it.mimeType,
-                                    checksumSha256 = it.checksumSha256,
-                                    relativePath = it.relativePath
-                                )
-                            },
-                            state = SessionState.WAITING_APPROVAL
-                        )
-                    }
-
-                    // Check storage space before accepting
-                    val available = storageManager.getAvailableStorageBytes()
-                    if (manifest.totalBytes > available) {
-                        Log.w(TAG, "Not enough storage for incoming transfer: needed ${manifest.totalBytes}, free $available")
-                        _currentSession.update { it?.copy(state = SessionState.FAILED) }
-                        return@startReceiverServer false
-                    }
-
-                    val autoAccept = preferencesRepository.autoAcceptTrustedFlow.first()
-                    val soundEnabled = preferencesRepository.soundEnabledFlow.first()
-                    if (!autoAccept) {
-                        soundFeedbackManager.playIncomingAlert(soundEnabled)
-                        AstronNotificationHelper.showIncomingTransferNotification(
-                            context = context,
-                            senderName = manifest.senderDeviceName,
-                            fileCount = manifest.totalFiles,
-                            totalBytes = manifest.totalBytes
-                        )
-                    }
-                    val approved = if (autoAccept) {
-                        true
-                    } else {
-                        val result = onIncomingTransferPrompt?.invoke(manifest) ?: true
-                        AstronNotificationHelper.dismissIncomingTransferNotification(context)
-                        result
-                    }
-
-                    if (approved) {
-                        resetSpeedTracking()
-                        _currentSession.update { it?.copy(state = SessionState.TRANSFERRING) }
-                        TransferForegroundService.start(context, manifest.senderDeviceName)
-                        soundFeedbackManager.playTransferStart(soundEnabled)
-                    } else {
-                        _currentSession.update { it?.copy(state = SessionState.CANCELLED) }
-                    }
-                    approved
-                },
-                onProgress = { transferred, total, activeFileName ->
-                    val senderName = _currentSession.value?.manifest?.senderDeviceName ?: "Sender"
-                    updateThroughputAndProgress(transferred, total, activeFileName, senderName)
-                },
-                onFileCompleted = { fileId, completedFile, isVerified ->
-                    _currentSession.update { current ->
-                        if (current == null) return@update null
-                        val updatedItems = current.items.map { item ->
-                            if (item.id == fileId) {
-                                item.copy(status = if (isVerified) ItemStatus.COMPLETED else ItemStatus.FAILED)
-                            } else item
-                        }
-                        val nextCount = current.verifiedFilesCount + (if (isVerified) 1 else 0)
-                        if (nextCount == current.items.size && current.items.isNotEmpty()) {
-                            scope.launch {
-                                val soundEnabled = preferencesRepository.soundEnabledFlow.first()
-                                soundFeedbackManager.playTransferComplete(soundEnabled)
-                            }
-                        }
-                        current.copy(
-                            items = updatedItems,
-                            verifiedFilesCount = nextCount
-                        )
-                    }
-                    scope.launch(Dispatchers.IO) {
-                        persistenceManager?.markFileCompleted(fileId, isVerified)
-                    }
-                },
-                onTransferCompleted = { sessionId ->
-                    TransferForegroundService.stop(context)
-                    val s = _currentSession.value
-                    AstronNotificationHelper.showTransferCompleteNotification(
-                        context = context,
-                        peerName = s?.manifest?.senderDeviceName ?: "Sender",
-                        fileCount = s?.items?.size ?: 1,
-                        totalBytes = s?.totalBytes ?: 0L,
-                        isSender = false
-                    )
-                    _currentSession.update {
-                        it?.copy(
-                            state = SessionState.COMPLETED,
-                            transferredBytes = it.totalBytes,
-                            speedBytesPerSec = 0L,
-                            etaSeconds = 0L
-                        )
-                    }
-                    scope.launch(Dispatchers.IO) {
-                        persistenceManager?.markSessionComplete(sessionId)
-                        if (s != null) {
-                            historyRepository.addRecord(
-                                TransferHistoryRecord(
-                                    id = sessionId,
-                                    peerName = s.manifest?.senderDeviceName ?: "Sender",
-                                    direction = TransferDirection.RECEIVE,
-                                    fileCount = s.items.size,
-                                    totalBytes = s.totalBytes,
-                                    timestamp = System.currentTimeMillis(),
-                                    durationMs = 0L,
-                                    status = "Completed",
-                                    transportType = TransportType.LOCAL_WIFI
-                                )
+                            current.copy(
+                                items = updatedItems,
+                                verifiedFilesCount = nextCount
                             )
                         }
-                    }
-                },
-                onTransferFailed = { sessionId, error ->
-                    TransferForegroundService.stop(context)
-                    val s = _currentSession.value
-                    if (!isCancelledFlag) {
-                        AstronNotificationHelper.showTransferFailedNotification(
+                        scope.launch(Dispatchers.IO) {
+                            persistenceManager?.markFileCompleted(fileId, isVerified, completedFile.length())
+                        }
+                    },
+                    onTransferCompleted = { sessionId ->
+                        TransferForegroundService.stop(context)
+                        val s = _currentSession.value
+                        AstronNotificationHelper.showTransferCompleteNotification(
                             context = context,
                             peerName = s?.manifest?.senderDeviceName ?: "Sender",
-                            reason = error
+                            fileCount = s?.items?.size ?: 1,
+                            totalBytes = s?.totalBytes ?: 0L,
+                            isSender = false
                         )
-                    }
-                    _currentSession.update { it?.copy(state = SessionState.FAILED) }
-                    scope.launch(Dispatchers.IO) {
-                        persistenceManager?.markSessionCancelled(sessionId)
-                    }
-                },
-                isCancelled = { isCancelledFlag },
-                awaitUnpause = { awaitUnpause() }
-            )
+                        _currentSession.update {
+                            it?.copy(
+                                state = SessionState.COMPLETED,
+                                transferredBytes = it.totalBytes,
+                                errorMessage = null,
+                                speedBytesPerSec = 0L,
+                                etaSeconds = 0L
+                            )
+                        }
+                        scope.launch(Dispatchers.IO) {
+                            persistenceManager?.markSessionComplete(sessionId)
+                            if (s != null) {
+                                historyRepository.addRecord(
+                                    TransferHistoryRecord(
+                                        id = sessionId,
+                                        peerName = s.manifest?.senderDeviceName ?: "Sender",
+                                        direction = TransferDirection.RECEIVE,
+                                        fileCount = s.items.size,
+                                        totalBytes = s.totalBytes,
+                                        timestamp = System.currentTimeMillis(),
+                                        durationMs = 0L,
+                                        status = "Completed",
+                                        transportType = TransportType.LOCAL_WIFI
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    onTransferFailed = { sessionId, error ->
+                        TransferForegroundService.stop(context)
+                        val s = _currentSession.value
+                        if (!isCancelledFlag) {
+                            AstronNotificationHelper.showTransferFailedNotification(
+                                context = context,
+                                peerName = s?.manifest?.senderDeviceName ?: "Sender",
+                                reason = error
+                            )
+                        }
+                        _currentSession.update { it?.copy(state = SessionState.FAILED, errorMessage = error) }
+                        scope.launch(Dispatchers.IO) {
+                            persistenceManager?.markSessionCancelled(sessionId)
+                            if (s != null && !isCancelledFlag) {
+                                historyRepository.addRecord(
+                                    TransferHistoryRecord(
+                                        id = sessionId,
+                                        peerName = s.manifest?.senderDeviceName ?: "Sender",
+                                        direction = TransferDirection.RECEIVE,
+                                        fileCount = s.items.size,
+                                        totalBytes = s.totalBytes,
+                                        timestamp = System.currentTimeMillis(),
+                                        durationMs = 0L,
+                                        status = "Failed",
+                                        transportType = TransportType.LOCAL_WIFI,
+                                        failureReason = error
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    isCancelled = { isCancelledFlag },
+                    awaitUnpause = { awaitUnpause() }
+                )
+            }
         }
     }
 
@@ -979,21 +1200,33 @@ class TransferEngine(
                 activeFileName
             )
 
-            // Room Checkpoint
+            // Room Checkpoint matched by byte range first so duplicate filenames don't collide
             scope.launch(Dispatchers.IO) {
                 val s = _currentSession.value ?: return@launch
-                val currentFile = s.items.find { it.name == activeFileName }
-                if (currentFile != null) {
-                    val currentFileIndex = s.items.indexOfFirst { it.id == currentFile.id }
-                    val precedingBytes = if (currentFileIndex > 0) {
-                        s.items.take(currentFileIndex).sumOf { it.size }
-                    } else {
-                        0L
+                var runningOffset = 0L
+                var matchedItem: TransferItem? = null
+                var matchedPreceding = 0L
+                for (item in s.items) {
+                    val end = runningOffset + item.size
+                    if (transferred in runningOffset..end && item.name == activeFileName) {
+                        matchedItem = item
+                        matchedPreceding = runningOffset
+                        break
                     }
-                    val fileOffset = (transferred - precedingBytes).coerceIn(0L, currentFile.size)
+                    runningOffset = end
+                }
+                val resolvedItem = matchedItem ?: s.items.find { it.name == activeFileName }
+                if (resolvedItem != null) {
+                    val preceding = if (matchedItem != null) {
+                        matchedPreceding
+                    } else {
+                        val idx = s.items.indexOfFirst { it.id == resolvedItem.id }
+                        if (idx > 0) s.items.take(idx).sumOf { it.size } else 0L
+                    }
+                    val fileOffset = (transferred - preceding).coerceIn(0L, resolvedItem.size)
                     persistenceManager?.updateChunkProgress(
                         sessionId = s.sessionId,
-                        fileId = currentFile.id,
+                        fileId = resolvedItem.id,
                         fileBytesTransferred = fileOffset,
                         sessionTotalTransferred = transferred,
                         chunkIndex = 0,
@@ -1041,6 +1274,21 @@ class TransferEngine(
     fun dismissSession() {
         cancelTransfer()
         _currentSession.value = null
+    }
+
+    private fun computeItemSha256(item: TransferItem): String? {
+        return try {
+            val stream = try {
+                val uri = item.uri ?: android.net.Uri.parse(item.uriString)
+                storageManager.openInputStreamAtOffset(uri, 0L)
+            } catch (_: Throwable) {
+                item.realFilePath?.let { File(it).takeIf { f -> f.exists() }?.inputStream() }
+            }
+            stream?.use { CryptoManager.computeSha256(it) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unable to precompute SHA-256 for ${item.name}", t)
+            null
+        }
     }
 
     /**

@@ -184,5 +184,6 @@ data class TransferHistoryRecord(
     val timestamp: Long,
     val durationMs: Long,
     val status: String,
-    val transportType: TransportType
+    val transportType: TransportType,
+    val failureReason: String? = null
 )

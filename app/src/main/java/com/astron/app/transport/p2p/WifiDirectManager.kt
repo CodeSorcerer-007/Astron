@@ -1,10 +1,11 @@
 package com.astron.app.transport.p2p
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.NetworkInfo
+import android.content.pm.PackageManager
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pDeviceList
@@ -17,9 +18,12 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.astron.app.core.model.PeerDevice
 import com.astron.app.core.model.TransportType
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed class WifiDirectState {
     data object Idle : WifiDirectState()
@@ -66,13 +70,19 @@ class WifiDirectManager(private val context: Context) {
                     requestPeers()
                 }
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
-                    val networkInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        intent.getParcelableExtra(WifiP2pManager.EXTRA_NETWORK_INFO, NetworkInfo::class.java)
+                    val p2pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_INFO, WifiP2pInfo::class.java)
                     } else {
                         @Suppress("DEPRECATION")
-                        intent.getParcelableExtra(WifiP2pManager.EXTRA_NETWORK_INFO)
+                        intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_INFO)
                     }
-                    if (networkInfo?.isConnected == true) {
+                    if (p2pInfo?.groupFormed == true) {
+                        val goIp = p2pInfo.groupOwnerAddress?.hostAddress ?: DEFAULT_GO_IP
+                        _state.value = WifiDirectState.Connected(
+                            isGroupOwner = p2pInfo.isGroupOwner,
+                            groupOwnerIp = goIp
+                        )
+                    } else {
                         requestConnectionInfo()
                     }
                 }
@@ -111,7 +121,19 @@ class WifiDirectManager(private val context: Context) {
         }
     }
 
+    fun hasRequiredPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     fun startDiscovery(onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
+        if (!hasRequiredPermission()) {
+            onError("Nearby Wi-Fi / Location permission not granted")
+            return
+        }
         initialize()
         val ch = channel ?: run {
             onError("Channel not initialized")
@@ -131,12 +153,18 @@ class WifiDirectManager(private val context: Context) {
                     onError(err)
                 }
             })
+        } catch (se: SecurityException) {
+            onError("Discovery permission denied: ${se.message}")
         } catch (t: Throwable) {
             onError("Discovery exception: ${t.message}")
         }
     }
 
     fun createAutonomousGroup(onCreated: (WifiDirectState.GroupCreated) -> Unit = {}, onError: (String) -> Unit = {}) {
+        if (!hasRequiredPermission()) {
+            onError("Nearby Wi-Fi / Location permission not granted")
+            return
+        }
         initialize()
         val ch = channel ?: run {
             onError("Channel not initialized")
@@ -155,6 +183,8 @@ class WifiDirectManager(private val context: Context) {
                     onError(err)
                 }
             })
+        } catch (se: SecurityException) {
+            onError("Group creation permission denied: ${se.message}")
         } catch (t: Throwable) {
             onError("Group creation exception: ${t.message}")
         }
@@ -162,6 +192,10 @@ class WifiDirectManager(private val context: Context) {
 
     private fun requestGroupInfo(onCreated: (WifiDirectState.GroupCreated) -> Unit, onError: (String) -> Unit) {
         val ch = channel ?: return
+        if (!hasRequiredPermission()) {
+            onError("Nearby Wi-Fi / Location permission not granted")
+            return
+        }
         try {
             p2pManager?.requestGroupInfo(ch) { group: WifiP2pGroup? ->
                 if (group != null) {
@@ -178,6 +212,8 @@ class WifiDirectManager(private val context: Context) {
                     onError("Group information unavailable")
                 }
             }
+        } catch (se: SecurityException) {
+            onError("Group info permission denied: ${se.message}")
         } catch (t: Throwable) {
             onError("Group info exception: ${t.message}")
         }
@@ -185,10 +221,12 @@ class WifiDirectManager(private val context: Context) {
 
     private fun requestPeers() {
         val ch = channel ?: return
+        if (!hasRequiredPermission()) return
         try {
             p2pManager?.requestPeers(ch) { peers: WifiP2pDeviceList? ->
                 _discoveredDevices.value = peers?.deviceList?.toList() ?: emptyList()
             }
+        } catch (_: SecurityException) {
         } catch (_: Throwable) {}
     }
 
@@ -208,6 +246,10 @@ class WifiDirectManager(private val context: Context) {
     }
 
     fun connect(deviceAddress: String, onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
+        if (!hasRequiredPermission()) {
+            onError("Nearby Wi-Fi / Location permission not granted")
+            return
+        }
         initialize()
         val ch = channel ?: run {
             onError("Channel not initialized")
@@ -228,9 +270,29 @@ class WifiDirectManager(private val context: Context) {
                     onError(err)
                 }
             })
+        } catch (se: SecurityException) {
+            onError("P2P connect permission denied: ${se.message}")
         } catch (t: Throwable) {
             onError("P2P connect exception: ${t.message}")
         }
+    }
+
+    suspend fun connectAndAwaitIp(deviceAddress: String, timeoutMs: Long = 15_000L): String? {
+        val existing = _state.value
+        if (existing is WifiDirectState.Connected) {
+            return existing.groupOwnerIp
+        }
+        val initiated = CompletableDeferred<Boolean>()
+        connect(
+            deviceAddress = deviceAddress,
+            onSuccess = { initiated.complete(true) },
+            onError = { initiated.complete(false) }
+        )
+        if (!initiated.await()) return null
+        val connected = withTimeoutOrNull(timeoutMs) {
+            state.first { it is WifiDirectState.Connected || it is WifiDirectState.Error }
+        }
+        return (connected as? WifiDirectState.Connected)?.groupOwnerIp
     }
 
     fun toPeerDevice(device: WifiP2pDevice): PeerDevice = PeerDevice(
@@ -246,6 +308,8 @@ class WifiDirectManager(private val context: Context) {
         try {
             val ch = channel
             if (ch != null) {
+                p2pManager?.stopPeerDiscovery(ch, null)
+                p2pManager?.cancelConnect(ch, null)
                 p2pManager?.removeGroup(ch, null)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                     ch.close()

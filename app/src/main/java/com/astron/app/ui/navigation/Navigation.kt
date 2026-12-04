@@ -151,7 +151,8 @@ fun MainNavigation(
                 onNavigateToLightDrop = { navigateTo(Screen.LIGHTDROP) },
                 onNavigateToHistory = { navigateTo(Screen.HISTORY) },
                 onNavigateToSettings = { navigateTo(Screen.SETTINGS) },
-                onNavigateToFileBrowser = { navigateTo(Screen.FILE_BROWSER) }
+                onNavigateToFileBrowser = { navigateTo(Screen.FILE_BROWSER) },
+                onNavigateToTransfer = { navigateTo(Screen.TRANSFER) }
             )
             Screen.SEND -> SendScreen(
                 onNavigateBack = { navigateBack() },

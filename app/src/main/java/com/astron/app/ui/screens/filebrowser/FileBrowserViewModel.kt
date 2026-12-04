@@ -22,6 +22,7 @@ data class FileBrowserUiState(
     val searchQuery: String = "",
     val sortOrder: FileSortOrder = FileSortOrder.DATE_DESC,
     val isLoading: Boolean = false,
+    val isPreparingSelection: Boolean = false,
     val previewItem: TransferItem? = null
 ) {
     val totalSelectedBytes: Long get() = selectedItems.sumOf { it.size }
@@ -87,6 +88,23 @@ class FileBrowserViewModel @Inject constructor(
 
     fun getSelectedTransferItems(): List<TransferItem> {
         return _uiState.value.selectedItems.map { it.toTransferItem() }
+    }
+
+    fun confirmSelection(onReady: (List<TransferItem>) -> Unit) {
+        val selected = _uiState.value.selectedItems.toList()
+        if (selected.isEmpty()) {
+            onReady(emptyList())
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPreparingSelection = true) }
+            try {
+                val prepared = fileBrowserManager.prepareTransferItems(selected)
+                onReady(prepared)
+            } finally {
+                _uiState.update { it.copy(isPreparingSelection = false) }
+            }
+        }
     }
 
     fun reload() {

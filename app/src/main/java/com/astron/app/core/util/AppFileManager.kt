@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.util.Log
@@ -13,30 +14,46 @@ import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.astron.app.core.model.TransferItem
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 data class InstalledAppItem(
     val packageName: String,
     val appName: String,
     val apkFile: File,
     val size: Long,
-    val icon: Drawable?
-)
+    val icon: Drawable?,
+    val versionName: String = "1.0",
+    val splitApkFiles: List<File> = emptyList()
+) {
+    val isSplitBundle: Boolean get() = splitApkFiles.isNotEmpty()
+}
 
 object AppFileManager {
 
     private const val TAG = "AppFileManager"
+    private const val COPY_BUFFER_SIZE = 65_536
 
     fun formatFileSize(bytes: Long): String = NetworkUtils.formatBytes(bytes)
 
     /**
-     * Lists all user-installed applications that can be shared as APK files.
+     * Lists all user-installed applications that can be shared as APK or Split-APK bundles.
      */
     fun getInstalledApps(context: Context): List<InstalledAppItem> {
         val pm = context.packageManager
         val result = mutableListOf<InstalledAppItem>()
         try {
-            val packages = pm.getInstalledPackages(0)
+            val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(0)
+            }
             for (pkg in packages) {
                 val appInfo = pkg.applicationInfo ?: continue
                 // Include non-system apps, or updated system apps with a launch intent
@@ -45,16 +62,24 @@ object AppFileManager {
                 val hasLauncher = pm.getLaunchIntentForPackage(pkg.packageName) != null
 
                 if ((!isSystem || isUpdatedSystem) && hasLauncher && pkg.packageName != context.packageName) {
-                    val apkFile = File(appInfo.sourceDir)
+                    val sourceDir = appInfo.sourceDir ?: continue
+                    val apkFile = File(sourceDir)
                     if (apkFile.exists()) {
+                        val splitFiles = appInfo.splitSourceDirs
+                            ?.map { File(it) }
+                            ?.filter { it.exists() }
+                            ?: emptyList()
+                        val totalSize = apkFile.length() + splitFiles.sumOf { it.length() }
                         val appName = appInfo.loadLabel(pm).toString()
                         result.add(
                             InstalledAppItem(
                                 packageName = pkg.packageName,
                                 appName = appName,
                                 apkFile = apkFile,
-                                size = apkFile.length(),
-                                icon = try { appInfo.loadIcon(pm) } catch (_: Throwable) { null }
+                                size = totalSize,
+                                icon = try { appInfo.loadIcon(pm) } catch (_: Throwable) { null },
+                                versionName = pkg.versionName ?: "1.0",
+                                splitApkFiles = splitFiles
                             )
                         )
                     }
@@ -67,14 +92,80 @@ object AppFileManager {
     }
 
     /**
-     * Converts an InstalledAppItem into a TransferItem for sending over socket.
+     * Bundles a base APK and its split config APKs into a single `.apks` ZIP archive so
+     * modern Play-delivered split-APK apps install cleanly on the receiving device.
      */
-    fun appToTransferItem(app: InstalledAppItem): TransferItem {
-        val safeName = app.appName.replace("[^a-zA-Z0-9_.-]".toRegex(), "_") + ".apk"
+    fun buildSplitApkBundle(
+        outputZipFile: File,
+        baseApk: File,
+        splitApks: List<File>
+    ): File {
+        outputZipFile.parentFile?.mkdirs()
+        if (outputZipFile.exists() && outputZipFile.length() > 0L) {
+            return outputZipFile
+        }
+        val tempFile = File(outputZipFile.parentFile, "${outputZipFile.name}.tmp")
+        val usedNames = HashSet<String>()
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(tempFile))).use { zos ->
+            val filesToPack = buildList {
+                add("base.apk" to baseApk)
+                splitApks.forEachIndexed { idx, file ->
+                    val candidate = file.name.ifBlank { "split_$idx.apk" }
+                    val uniqueName = if (usedNames.add(candidate)) candidate else "split_${idx}_$candidate"
+                    add(uniqueName to file)
+                }
+            }
+            usedNames.add("base.apk")
+            val buffer = ByteArray(COPY_BUFFER_SIZE)
+            for ((entryName, source) in filesToPack) {
+                if (!source.exists()) continue
+                zos.putNextEntry(ZipEntry(entryName).apply { time = source.lastModified() })
+                BufferedInputStream(FileInputStream(source)).use { bis ->
+                    var read: Int
+                    while (bis.read(buffer).also { read = it } != -1) {
+                        zos.write(buffer, 0, read)
+                    }
+                }
+                zos.closeEntry()
+            }
+        }
+        if (outputZipFile.exists()) outputZipFile.delete()
+        if (!tempFile.renameTo(outputZipFile)) {
+            tempFile.copyTo(outputZipFile, overwrite = true)
+            tempFile.delete()
+        }
+        return outputZipFile
+    }
+
+    /**
+     * Converts an InstalledAppItem into a TransferItem for sending over socket.
+     * When [cacheDir] is supplied and the app uses split APKs, packs all splits into `.apks`.
+     */
+    fun appToTransferItem(app: InstalledAppItem, cacheDir: File? = null): TransferItem {
+        val safeBase = app.appName.replace("[^a-zA-Z0-9_.-]".toRegex(), "_")
+        if (cacheDir != null && app.isSplitBundle) {
+            val exportDir = File(cacheDir, "apks_export")
+            val bundleName = "$safeBase-${app.versionName}.apks".replace("[^a-zA-Z0-9_.-]".toRegex(), "_")
+            val cachedBundle = File(exportDir, "${app.packageName}-${app.apkFile.lastModified()}.apks")
+            val bundled = runCatching {
+                buildSplitApkBundle(cachedBundle, app.apkFile, app.splitApkFiles)
+            }.getOrNull()
+            if (bundled != null && bundled.exists()) {
+                return TransferItem(
+                    id = "app-${app.packageName}",
+                    name = bundleName,
+                    size = bundled.length(),
+                    mimeType = "application/zip",
+                    uriString = Uri.fromFile(bundled).toString(),
+                    relativePath = "Apps"
+                )
+            }
+        }
+        val safeName = "$safeBase.apk"
         return TransferItem(
             id = "app-${app.packageName}",
             name = safeName,
-            size = app.size,
+            size = app.apkFile.length(),
             mimeType = "application/vnd.android.package-archive",
             uriString = Uri.fromFile(app.apkFile).toString(),
             relativePath = "Apps"

@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astron.app.core.util.NetworkUtils
 import com.astron.app.ui.theme.BorderLight
-import com.astron.app.ui.theme.CosmicCyan
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.SurfaceSubtle
 import com.astron.app.ui.theme.TextPrimary
@@ -68,8 +68,8 @@ fun StorageTelemetryCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Storage,
-                        contentDescription = "Storage",
-                        tint = CosmicCyan,
+                        contentDescription = null,
+                        tint = CosmicAccent,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -97,9 +97,11 @@ fun StorageTelemetryCard(
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(RoundedCornerShape(3.dp)),
-                color = CosmicCyan,
+                color = CosmicAccent,
                 trackColor = SurfaceSubtle,
-                strokeCap = StrokeCap.Round
+                strokeCap = StrokeCap.Round,
+                drawStopIndicator = {},
+                gapSize = 0.dp
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -120,7 +122,7 @@ fun StorageTelemetryCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "IP: ${localIp ?: "Offline"}",
-                    color = if (localIp != null) CosmicCyan else TextSecondary,
+                    color = if (localIp != null) CosmicAccent else TextSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
                 )

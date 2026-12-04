@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
@@ -56,15 +57,21 @@ import com.astron.app.core.model.PeerDevice
 import com.astron.app.core.model.TransportType
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
 import com.astron.app.ui.theme.ElectricBlue
+import com.astron.app.ui.theme.LocalAstronColors
 import com.astron.app.ui.theme.SurfaceHover
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.SurfaceSubtle
 import com.astron.app.ui.theme.TextPrimary
 import com.astron.app.ui.theme.TextSecondary
+import com.google.accompanist.permissions.ExperimentalPermissionsApi
+import com.google.accompanist.permissions.isGranted
+import com.google.accompanist.permissions.rememberPermissionState
 import java.net.URLDecoder
 
+@OptIn(ExperimentalPermissionsApi::class)
 @Composable
 fun ProximityRadarSheet(
     discoveredPeers: List<PeerDevice>,
@@ -121,7 +128,7 @@ fun ProximityRadarSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = if (isQrScanMode) "Scan Receiver's QR Code" else "Who are you sending to?",
                     color = TextPrimary,
@@ -179,23 +186,46 @@ fun ProximityRadarSheet(
         Spacer(modifier = Modifier.height(18.dp))
 
         if (isQrScanMode) {
-            // Live Camera QR Scanner Mode
+            // Live Camera QR Scanner Mode (permission-guarded)
+            val qrCameraPerm = rememberPermissionState(android.Manifest.permission.CAMERA)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(260.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .border(1.dp, BorderLight, RoundedCornerShape(20.dp))
+                    .border(1.dp, BorderLight, RoundedCornerShape(20.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                CameraQrScanner(
-                    modifier = Modifier.fillMaxWidth().height(260.dp),
-                    onQrScanned = { qrText ->
-                        val peer = PairingUtils.parsePairingQr(qrText)
-                        if (peer != null) {
-                            onSelectPeer(peer)
+                if (qrCameraPerm.status.isGranted) {
+                    CameraQrScanner(
+                        modifier = Modifier.fillMaxWidth().height(260.dp),
+                        onQrScanned = { qrText ->
+                            val peer = PairingUtils.parsePairingQr(qrText)
+                            if (peer != null) {
+                                onSelectPeer(peer)
+                            }
+                        }
+                    )
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(20.dp)
+                    ) {
+                        Text(
+                            text = "Camera permission is needed to scan QR pairing codes",
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        androidx.compose.material3.Button(
+                            onClick = { qrCameraPerm.launchPermissionRequest() },
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = CosmicCyan)
+                        ) {
+                            Text("Enable Camera", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
-                )
+                }
             }
         } else {
             // Radar Peer List Mode
@@ -254,8 +284,8 @@ fun ProximityRadarSheet(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(SurfaceSubtle)
                                 .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
-                                .semantics { contentDescription = "Send files to ${peer.name}" }
-                                .clickable { onSelectPeer(peer) }
+                                .semantics(mergeDescendants = true) { contentDescription = "Send files to ${peer.name}" }
+                                .clickable(role = Role.Button) { onSelectPeer(peer) }
                                 .padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -287,8 +317,9 @@ fun ProximityRadarSheet(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Ready • ${peer.transportType.badge} • ${peer.hostAddress}",
-                                    color = CosmicCyan,
+                                    text = if (peer.hostAddress.isNotBlank()) "Ready • ${peer.transportType.badge} • ${peer.hostAddress}"
+                                    else "Ready • ${peer.transportType.badge}",
+                                    color = CosmicAccent,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
@@ -320,6 +351,10 @@ fun ProximityRadarSheet(
         Spacer(modifier = Modifier.height(18.dp))
 
         // Alternative modes
+        val isDark = LocalAstronColors.current.isDark
+        val webTint = CosmicAccent
+        val lightTint = if (isDark) Color(0xFF93C5FD) else ElectricBlue
+        val multicastTint = if (isDark) Color(0xFFA78BFA) else com.astron.app.ui.theme.StellarViolet
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -330,14 +365,15 @@ fun ProximityRadarSheet(
                     .clip(RoundedCornerShape(14.dp))
                     .background(SurfaceSubtle)
                     .border(1.dp, BorderLight, RoundedCornerShape(14.dp))
-                    .clickable { onWebDropSelected() }
+                    .semantics(mergeDescendants = true) {}
+                    .clickable(role = Role.Button) { onWebDropSelected() }
                     .padding(vertical = 10.dp, horizontal = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
                     imageVector = Icons.Default.Wifi,
                     contentDescription = null,
-                    tint = CosmicCyan,
+                    tint = webTint,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -364,14 +400,15 @@ fun ProximityRadarSheet(
                     .clip(RoundedCornerShape(14.dp))
                     .background(SurfaceSubtle)
                     .border(1.dp, BorderLight, RoundedCornerShape(14.dp))
-                    .clickable { onLightDropSelected() }
+                    .semantics(mergeDescendants = true) {}
+                    .clickable(role = Role.Button) { onLightDropSelected() }
                     .padding(vertical = 10.dp, horizontal = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
                     imageVector = Icons.Default.FlashOn,
                     contentDescription = null,
-                    tint = ElectricBlue,
+                    tint = lightTint,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -398,7 +435,8 @@ fun ProximityRadarSheet(
                     .clip(RoundedCornerShape(14.dp))
                     .background(SurfaceSubtle)
                     .border(1.dp, BorderLight, RoundedCornerShape(14.dp))
-                    .clickable {
+                    .semantics(mergeDescendants = true) {}
+                    .clickable(role = Role.Button) {
                         val groupPeer = PeerDevice(
                             id = "multicast-group",
                             name = "Wi-Fi Multicast Group",
@@ -415,7 +453,7 @@ fun ProximityRadarSheet(
                 Icon(
                     imageVector = Icons.Default.Radar,
                     contentDescription = null,
-                    tint = com.astron.app.ui.theme.StellarViolet,
+                    tint = multicastTint,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.height(4.dp))

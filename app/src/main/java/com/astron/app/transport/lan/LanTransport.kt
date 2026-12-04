@@ -3,7 +3,9 @@ package com.astron.app.transport.lan
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Build
 import android.util.Log
+import androidx.annotation.RequiresApi
 import com.astron.app.core.model.ManifestItem
 import com.astron.app.core.model.PeerDevice
 import com.astron.app.core.model.TransferItem
@@ -13,6 +15,7 @@ import com.astron.app.core.security.CryptoManager
 import com.astron.app.core.storage.StorageManager
 import com.astron.app.core.util.NetworkUtils
 import com.astron.app.core.model.TransferPriority
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.yield
@@ -36,6 +39,8 @@ import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.SecretKey
 
@@ -90,6 +95,7 @@ class LanTransport(
         const val OP_CANCEL: Byte = 0x08
         const val OP_FILE_RESUME: Byte = 0x09
         const val OP_MANIFEST_ACK: Byte = 0x0A
+        const val OP_STREAM_DONE: Byte = 0x0B
         const val OP_HANDSHAKE_ECDH_REQ: Byte = 0x11
         const val OP_HANDSHAKE_ECDH_RESP: Byte = 0x12
 
@@ -111,6 +117,9 @@ class LanTransport(
     private val connectionSemaphore = Semaphore(3)
     private val approvedSessions = ConcurrentHashMap.newKeySet<String>()
     private val sessionProgressMap = ConcurrentHashMap<String, AtomicLong>()
+
+    val boundPort: Int
+        get() = serverSocket?.localPort ?: 0
 
     /**
      * Starts advertising this device on the local network via NSD (mDNS).
@@ -202,7 +211,53 @@ class LanTransport(
         }
     }
 
+    private val activeServiceInfoCallbacks = ConcurrentHashMap<String, Any>()
+    private val nsdExecutor: ExecutorService by lazy { Executors.newSingleThreadExecutor() }
+
     private fun resolveService(serviceInfo: NsdServiceInfo, onPeerFound: (PeerDevice) -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            resolveServiceModern(serviceInfo, onPeerFound)
+        } else {
+            resolveServiceLegacy(serviceInfo, onPeerFound)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun resolveServiceModern(serviceInfo: NsdServiceInfo, onPeerFound: (PeerDevice) -> Unit) {
+        val serviceName = serviceInfo.serviceName
+        if (activeServiceInfoCallbacks.containsKey(serviceName)) return
+        val callback = object : NsdManager.ServiceInfoCallback {
+            override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
+                Log.w(TAG, "NSD ServiceInfo callback registration failed ($errorCode) for $serviceName")
+                activeServiceInfoCallbacks.remove(serviceName)
+            }
+
+            override fun onServiceUpdated(updatedInfo: NsdServiceInfo) {
+                val host = updatedInfo.hostAddresses.firstOrNull { !it.isLoopbackAddress }?.hostAddress
+                    ?: updatedInfo.hostAddresses.firstOrNull()?.hostAddress
+                    ?: return
+                emitResolvedPeer(updatedInfo.serviceName, host, updatedInfo.port, onPeerFound)
+            }
+
+            override fun onServiceLost() {
+                activeServiceInfoCallbacks.remove(serviceName)
+            }
+
+            override fun onServiceInfoCallbackUnregistered() {
+                activeServiceInfoCallbacks.remove(serviceName)
+            }
+        }
+        try {
+            activeServiceInfoCallbacks[serviceName] = callback
+            nsdManager?.registerServiceInfoCallback(serviceInfo, nsdExecutor, callback)
+        } catch (e: Exception) {
+            activeServiceInfoCallbacks.remove(serviceName)
+            Log.e(TAG, "Error registering NSD service info callback", e)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveServiceLegacy(serviceInfo: NsdServiceInfo, onPeerFound: (PeerDevice) -> Unit) {
         val resolver = object : NsdManager.ResolveListener {
             override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                 Log.w(TAG, "NSD Resolve failed for ${serviceInfo.serviceName}: $errorCode")
@@ -210,27 +265,7 @@ class LanTransport(
 
             override fun onServiceResolved(resolvedInfo: NsdServiceInfo) {
                 val host = resolvedInfo.host?.hostAddress ?: return
-                val port = resolvedInfo.port
-                val localIp = NetworkUtils.getLocalIpAddress()
-                if (host == localIp && port == DEFAULT_PORT) {
-                    // Ignore self
-                    return
-                }
-
-                val displayName = resolvedInfo.serviceName
-                    .removePrefix("Astron-")
-                    .substringBeforeLast('-')
-                    .ifBlank { "Nearby Device" }
-
-                val peer = PeerDevice(
-                    id = "$host:$port",
-                    name = displayName,
-                    hostAddress = host,
-                    port = port,
-                    transportType = TransportType.LOCAL_WIFI,
-                    signalStrength = 95
-                )
-                onPeerFound(peer)
+                emitResolvedPeer(resolvedInfo.serviceName, host, resolvedInfo.port, onPeerFound)
             }
         }
 
@@ -241,8 +276,44 @@ class LanTransport(
         }
     }
 
+    private fun emitResolvedPeer(
+        serviceName: String,
+        host: String,
+        port: Int,
+        onPeerFound: (PeerDevice) -> Unit
+    ) {
+        val localIp = NetworkUtils.getLocalIpAddress()
+        if (host == localIp && port == DEFAULT_PORT) {
+            return
+        }
+
+        val displayName = serviceName
+            .removePrefix("Astron-")
+            .substringBeforeLast('-')
+            .ifBlank { "Nearby Device" }
+
+        val peer = PeerDevice(
+            id = "$host:$port",
+            name = displayName,
+            hostAddress = host,
+            port = port,
+            transportType = TransportType.LOCAL_WIFI,
+            signalStrength = 95
+        )
+        onPeerFound(peer)
+    }
+
     fun stopDiscovery() {
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                activeServiceInfoCallbacks.values.forEach { cb ->
+                    runCatching {
+                        @Suppress("UNCHECKED_CAST")
+                        nsdManager?.unregisterServiceInfoCallback(cb as NsdManager.ServiceInfoCallback)
+                    }
+                }
+                activeServiceInfoCallbacks.clear()
+            }
             discoveryListener?.let { nsdManager?.stopServiceDiscovery(it) }
         } catch (_: Throwable) {}
         discoveryListener = null
@@ -264,8 +335,6 @@ class LanTransport(
         awaitUnpause: suspend () -> Unit = {}
     ): Boolean = withContext(Dispatchers.IO) {
         val chunkSize = getChunkBufferSize(priority)
-        val sessionToken = CryptoManager.generateSessionToken(16)
-        val sessionKey = CryptoManager.deriveKeyFromToken(sessionToken)
         val totalTransferred = AtomicLong(0L)
         val itemQueue = ConcurrentLinkedQueue(items)
 
@@ -327,12 +396,8 @@ class LanTransport(
                         info = "Astron-ECDH-Session-${manifest.sessionId}"
                     )
                 }
-                OP_HANDSHAKE_RESP -> {
-                    // Backward compatibility fallback for legacy nodes
-                    CryptoManager.deriveKeyFromToken(sessionToken)
-                }
                 else -> {
-                    Log.e(TAG, "Invalid handshake response from receiver (op=$respOp)")
+                    Log.e(TAG, "Rejected unauthenticated or unsupported handshake response (op=$respOp)")
                     return@withContext false
                 }
             }
@@ -351,7 +416,7 @@ class LanTransport(
 
             // Wait for receiver manifest approval before streaming chunks
             val manifestAck = inStream.readByte()
-            if (manifestAck != OP_MANIFEST_ACK && manifestAck != OP_HANDSHAKE_RESP) {
+            if (manifestAck != OP_MANIFEST_ACK) {
                 Log.w(TAG, "Transfer was cancelled or rejected by receiver (ack=$manifestAck)")
                 return@withContext false
             }
@@ -360,7 +425,7 @@ class LanTransport(
 
             if (maxStreams <= 1) {
                 // Single-stream sequential transmission
-                return@withContext sendStreamItems(
+                val streamed = sendStreamItems(
                     outStream = outStream,
                     itemQueue = itemQueue,
                     sessionKey = sessionKey,
@@ -373,9 +438,18 @@ class LanTransport(
                     isCancelled = isCancelled,
                     awaitUnpause = awaitUnpause
                 )
+                if (streamed) {
+                    outStream.writeByte(OP_TRANSFER_COMPLETE.toInt())
+                    outStream.flush()
+                    try {
+                        primarySocket.soTimeout = 15_000
+                        inStream.readByte()
+                    } catch (_: Exception) {}
+                }
+                return@withContext streamed
             } else {
                 // Multi-Stream Parallel Socket Acceleration
-                coroutineScope {
+                val allStreamsOk = coroutineScope {
                     val deferreds = (0 until maxStreams).map { streamIndex ->
                         async(Dispatchers.IO) {
                             if (streamIndex == 0) {
@@ -394,6 +468,7 @@ class LanTransport(
                                 )
                             } else {
                                 var workerSocket: Socket? = null
+                                var enteredStreaming = false
                                 try {
                                     workerSocket = Socket().apply {
                                         tcpNoDelay = true
@@ -404,7 +479,7 @@ class LanTransport(
                                     val workerOut = DataOutputStream(BufferedOutputStream(workerSocket.getOutputStream(), chunkSize))
                                     val workerIn = DataInputStream(BufferedInputStream(workerSocket.getInputStream()))
 
-                                    // Handshake worker with ECDH
+                                    // Handshake worker with mandatory ECDH PFS
                                     val workerKeyPair = CryptoManager.generateEcKeyPair()
                                     val workerPubKeyBytes = CryptoManager.exportPublicKey(workerKeyPair.public)
 
@@ -419,6 +494,10 @@ class LanTransport(
                                     val workerSessionKey = when (wResp) {
                                         OP_HANDSHAKE_ECDH_RESP -> {
                                             val wPeerKeyLen = workerIn.readInt()
+                                            if (wPeerKeyLen <= 0 || wPeerKeyLen > 2048) {
+                                                Log.e(TAG, "Invalid worker peer key length: $wPeerKeyLen")
+                                                return@async false
+                                            }
                                             val wPeerKeyBytes = ByteArray(wPeerKeyLen)
                                             workerIn.readFully(wPeerKeyBytes)
                                             CryptoManager.deriveSharedSecretEcdh(
@@ -428,7 +507,6 @@ class LanTransport(
                                                 info = "Astron-ECDH-Session-${manifest.sessionId}"
                                             )
                                         }
-                                        OP_HANDSHAKE_RESP -> sessionKey
                                         else -> null
                                     }
 
@@ -439,8 +517,9 @@ class LanTransport(
                                         workerOut.flush()
 
                                         val wAck = workerIn.readByte()
-                                        if (wAck == OP_MANIFEST_ACK || wAck == OP_HANDSHAKE_RESP) {
-                                            sendStreamItems(
+                                        if (wAck == OP_MANIFEST_ACK) {
+                                            enteredStreaming = true
+                                            val wOk = sendStreamItems(
                                                 outStream = workerOut,
                                                 itemQueue = itemQueue,
                                                 sessionKey = workerSessionKey,
@@ -453,6 +532,14 @@ class LanTransport(
                                                 isCancelled = isCancelled,
                                                 awaitUnpause = awaitUnpause
                                             )
+                                            if (wOk) {
+                                                workerOut.writeByte(OP_STREAM_DONE.toInt())
+                                                workerOut.flush()
+                                                workerSocket.soTimeout = 15_000
+                                                workerIn.readByte() == OP_STREAM_DONE
+                                            } else {
+                                                false
+                                            }
                                         } else {
                                             false
                                         }
@@ -460,19 +547,26 @@ class LanTransport(
                                         false
                                     }
                                 } catch (e: Exception) {
-                                    Log.w(TAG, "Worker stream $streamIndex failed, primary stream will process remaining items", e)
-                                    true
+                                    Log.w(TAG, "Worker stream $streamIndex failed (enteredStreaming=$enteredStreaming)", e)
+                                    !enteredStreaming
                                 } finally {
                                     try { workerSocket?.close() } catch (_: Exception) {}
                                 }
                             }
                         }
                     }
-                    deferreds.awaitAll().let { results ->
-                        // Primary stream (index 0) must succeed and all items in queue must be completed
-                        results.isNotEmpty() && results.first() && itemQueue.isEmpty()
-                    }
+                    val results = deferreds.awaitAll()
+                    results.isNotEmpty() && results.all { it } && itemQueue.isEmpty()
                 }
+                if (allStreamsOk) {
+                    outStream.writeByte(OP_TRANSFER_COMPLETE.toInt())
+                    outStream.flush()
+                    try {
+                        primarySocket.soTimeout = 15_000
+                        inStream.readByte()
+                    } catch (_: Exception) {}
+                }
+                return@withContext allStreamsOk
             }
         } catch (e: Exception) {
             Log.e(TAG, "LAN sendFiles failed", e)
@@ -507,19 +601,19 @@ class LanTransport(
                 return false
             }
 
-            val uri = android.net.Uri.parse(item.uriString)
             val startOffset = item.transferredBytes
             val inputStream = try {
-                storageManager.openInputStreamAtOffset(uri, startOffset)
+                storageManager.openItemInputStreamAtOffset(item, startOffset)
             } catch (e: Exception) {
                 Log.e(TAG, "Error opening input stream for ${item.name}", e)
                 null
             }
 
             if (inputStream == null) {
-                // Skip file and mark verified/failed to avoid stalling the queue
-                onFileVerified(item.id)
-                continue
+                Log.e(TAG, "Unable to open input stream for ${item.name}; aborting stream")
+                outStream.writeByte(OP_CANCEL.toInt())
+                outStream.flush()
+                return false
             }
 
             if (startOffset > 0L) {
@@ -585,8 +679,6 @@ class LanTransport(
             onFileVerified(item.id)
         }
 
-        outStream.writeByte(OP_TRANSFER_COMPLETE.toInt())
-        outStream.flush()
         return true
     }
 
@@ -602,7 +694,8 @@ class LanTransport(
         onTransferCompleted: ((sessionId: String) -> Unit)? = null,
         onTransferFailed: ((sessionId: String, error: String) -> Unit)? = null,
         isCancelled: () -> Boolean,
-        awaitUnpause: suspend () -> Unit = {}
+        awaitUnpause: suspend () -> Unit = {},
+        onServerListening: ((port: Int) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
         val chunkSize = getChunkBufferSize(priority)
         try {
@@ -610,7 +703,9 @@ class LanTransport(
                 reuseAddress = true
                 receiveBufferSize = chunkSize
             }
-            Log.d(TAG, "Receiver server listening on port $port")
+            val actualPort = serverSocket?.localPort ?: port
+            Log.d(TAG, "Receiver server listening on port $actualPort")
+            onServerListening?.invoke(actualPort)
 
             coroutineScope {
                 while (isActive && !isCancelled()) {
@@ -648,8 +743,12 @@ class LanTransport(
                     }
                 }
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
-            Log.e(TAG, "Receiver server exception", e)
+            if (!isCancelled() && serverSocket?.isClosed == false) {
+                Log.e(TAG, "Receiver server exception", e)
+            }
         } finally {
             stopReceiverServer()
         }
@@ -701,17 +800,8 @@ class LanTransport(
                     outStream.flush()
                     Triple(sId, sName, key)
                 }
-                OP_HANDSHAKE_REQ -> {
-                    val sId = inStream.readUTF()
-                    val sName = inStream.readUTF()
-                    val sToken = inStream.readUTF()
-                    val key = CryptoManager.deriveKeyFromToken(sToken)
-
-                    outStream.writeByte(OP_HANDSHAKE_RESP.toInt())
-                    outStream.flush()
-                    Triple(sId, sName, key)
-                }
                 else -> {
+                    Log.w(TAG, "Rejected unsupported/legacy handshake opcode: $handshakeOp")
                     socket.close()
                     return@withContext
                 }
@@ -831,18 +921,24 @@ class LanTransport(
                         currentWriteSession = null
 
                         currentFile?.let { completedFile ->
-                            // Checksum verification
+                            // Mandatory cryptographic SHA-256 verification
                             val expectedSha = currentItem?.checksumSha256
                             val isVerified = if (!expectedSha.isNullOrBlank()) {
                                 val actualSha = CryptoManager.computeSha256(completedFile.inputStream())
-                                actualSha.equals(expectedSha, ignoreCase = true)
+                                CryptoManager.constantTimeEquals(actualSha.lowercase(), expectedSha.lowercase())
                             } else {
-                                true
+                                false
                             }
                             onFileCompleted(fileId, completedFile, isVerified)
                         }
                         currentFile = null
                         currentItem = null
+                    }
+                    OP_STREAM_DONE -> {
+                        // Secondary multi-stream worker finished its slice cleanly; ACK so primary waits for receiver disk flush + SHA-256
+                        outStream.writeByte(OP_STREAM_DONE.toInt())
+                        outStream.flush()
+                        break
                     }
                     OP_TRANSFER_COMPLETE -> {
                         outStream.writeByte(OP_TRANSFER_COMPLETE.toInt())

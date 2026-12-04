@@ -16,6 +16,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import android.provider.Settings
 import com.astron.app.ui.theme.CosmicCyan
 import com.astron.app.ui.theme.ElectricBlue
 import com.astron.app.ui.theme.LocalAstronColors
@@ -110,62 +112,82 @@ fun CosmicStarfield(
         Pair(starList, links)
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "cosmicStarfield")
+    val context = LocalContext.current
+    val animationsReduced = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1.0f
+            ) == 0f
+        }.getOrDefault(false)
+    }
 
-    // Star twinkling harmonic oscillation
-    val twinkleCycle by infiniteTransition.animateFloat(
-        initialValue = 0.30f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "twinkleCycle"
-    )
+    val twinkleCycle: Float
+    val nebulaBreath: Float
+    val meteorProgress1: Float
+    val meteorProgress2: Float
+    val dustDrift: Float
+    if (animationsReduced) {
+        twinkleCycle = 0.85f
+        nebulaBreath = 1.0f
+        meteorProgress1 = 0f
+        meteorProgress2 = 0f
+        dustDrift = 0f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "cosmicStarfield")
 
-    // Cosmic nebula breathing pulsation
-    val nebulaBreath by infiniteTransition.animateFloat(
-        initialValue = 0.82f,
-        targetValue = 1.18f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "nebulaBreath"
-    )
-
-    // Primary Meteor streak progress (fires periodically)
-    val meteorProgress1 by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "meteorProgress1"
-    )
-
-    // Secondary subtle micro-meteor streak on alternating angle
-    val meteorProgress2 by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "meteorProgress2"
-    )
-
-    // Ambient floating stardust drift
-    val dustDrift by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 18000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "dustDrift"
-    )
+        val animTwinkle by infiniteTransition.animateFloat(
+            initialValue = 0.30f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2800, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "twinkleCycle"
+        )
+        val animNebula by infiniteTransition.animateFloat(
+            initialValue = 0.82f,
+            targetValue = 1.18f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 5400, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "nebulaBreath"
+        )
+        val animMeteor1 by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 6800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "meteorProgress1"
+        )
+        val animMeteor2 by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 9400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "meteorProgress2"
+        )
+        val animDust by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 18000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "dustDrift"
+        )
+        twinkleCycle = animTwinkle
+        nebulaBreath = animNebula
+        meteorProgress1 = animMeteor1
+        meteorProgress2 = animMeteor2
+        dustDrift = animDust
+    }
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val width = size.width

@@ -9,6 +9,7 @@ import com.astron.app.data.HistoryRepository
 import com.astron.app.data.PreferencesRepository
 import com.astron.app.data.db.TransferPersistenceManager
 import com.astron.app.data.db.TransferSessionEntity
+import com.astron.app.transfer.TransferEngine
 import com.astron.app.transport.TransportOrchestrator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +26,8 @@ class HomeViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository,
     private val historyRepository: HistoryRepository,
     private val persistenceManager: TransferPersistenceManager,
-    private val transportOrchestrator: TransportOrchestrator
+    private val transportOrchestrator: TransportOrchestrator,
+    private val transferEngine: TransferEngine
 ) : ViewModel() {
 
     val deviceName: StateFlow<String> = preferencesRepository.deviceNameFlow
@@ -68,6 +70,13 @@ class HomeViewModel @Inject constructor(
     fun dismissInterruptedSession(sessionId: String) {
         viewModelScope.launch {
             persistenceManager.deleteSession(sessionId)
+        }
+    }
+
+    fun resumeInterruptedSession(sessionId: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val resumed = transferEngine.resumeInterruptedSession(sessionId)
+            onResult(resumed)
         }
     }
 }

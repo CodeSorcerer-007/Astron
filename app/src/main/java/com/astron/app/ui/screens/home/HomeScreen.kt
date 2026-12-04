@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +29,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.astron.app.core.model.TransferDirection
 import com.astron.app.core.permissions.PermissionManager
 import com.astron.app.core.util.AppFileManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.astron.app.ui.components.AppPickerSheet
 import com.astron.app.ui.components.AstronLogoHeader
 import com.astron.app.ui.components.CosmicStarfield
@@ -55,9 +59,11 @@ fun HomeScreen(
     onNavigateToHistory: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToFileBrowser: (() -> Unit)? = null,
+    onNavigateToTransfer: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     val deviceName by viewModel.deviceName.collectAsState()
     val historyList by viewModel.recentTransfers.collectAsState()
@@ -127,7 +133,9 @@ fun HomeScreen(
                     session = session,
                     onResume = { direction ->
                         if (direction == TransferDirection.SEND) {
-                            onNavigateToSend(emptyList())
+                            viewModel.resumeInterruptedSession(session.sessionId) { ok ->
+                                if (ok) onNavigateToTransfer() else onNavigateToSend(emptyList())
+                            }
                         } else {
                             onNavigateToReceive()
                         }
@@ -147,21 +155,13 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Primary Actions: Send, Receive, File Explorer
+            // Primary Actions: Send, Receive, File Explorer (contextual permissions requested on demand)
             PrimaryActionCards(
                 onSendClicked = {
-                    if (!permissionsState.allPermissionsGranted) {
-                        showPermissionSheet = true
-                    } else {
-                        onNavigateToSend(emptyList())
-                    }
+                    onNavigateToSend(emptyList())
                 },
                 onReceiveClicked = {
-                    if (!permissionsState.allPermissionsGranted) {
-                        showPermissionSheet = true
-                    } else {
-                        onNavigateToReceive()
-                    }
+                    onNavigateToReceive()
                 },
                 onFileBrowserClicked = onNavigateToFileBrowser
             )
@@ -199,8 +199,12 @@ fun HomeScreen(
                 onDismiss = { showAppPickerSheet = false },
                 onAppsSelected = { chosenApps ->
                     showAppPickerSheet = false
-                    val transferItems = chosenApps.map { AppFileManager.appToTransferItem(it) }
-                    onNavigateToSend(transferItems)
+                    coroutineScope.launch {
+                        val transferItems = withContext(Dispatchers.IO) {
+                            chosenApps.map { AppFileManager.appToTransferItem(it, context.cacheDir) }
+                        }
+                        onNavigateToSend(transferItems)
+                    }
                 }
             )
         }

@@ -136,4 +136,41 @@
     <string name="security_zero_ads">No Ads • No Analytics • 100% Private</string>
     <string name="foreground_policy_dialog_title">Background Transfer Execution</string>
     <string name="foreground_policy_dialog_message">Astron uses an Android Foreground Service to maintain active socket connections and prevent the operating system from terminating large multi-gigabyte file transfers when your screen turns off.</string>
+
+    <!-- NFC HCE Service & Pairing -->
+    <string name="nfc_hce_service_desc">Astron NFC Tap-to-Pair HCE Tag Service</string>
+    <string name="nfc_hce_ready_status">NFC HCE &amp; Reader Ready</string>
+    <string name="nfc_reader_only_status">NFC Reader Ready</string>
+    <string name="nfc_unavailable_status">NFC Disabled or Unavailable</string>
+
+    <!-- Settings -->
+    <string name="settings_section_appearance">APPEARANCE &amp; FEEDBACK</string>
+    <string name="settings_dark_mode">Dark Mode</string>
+    <string name="settings_dark_mode_desc">Deep space nebula theme with high contrast</string>
+    <string name="settings_sounds">Transfer Sounds &amp; Haptics</string>
+    <string name="settings_sounds_desc">Cosmic chimes when transfers start and finish</string>
+    <string name="settings_section_security">SECURITY &amp; PRIVACY</string>
+    <string name="settings_e2e">AES-256-GCM Encryption</string>
+    <string name="settings_e2e_desc">End-to-end encrypt all transfers with 256-bit keys</string>
+    <string name="settings_auto_accept">Auto-Accept Trusted Devices</string>
+    <string name="settings_auto_accept_desc">Skip manual approval for devices paired via QR or NFC</string>
+    <string name="settings_section_relay">Remote Internet Relay</string>
+    <string name="settings_relay_endpoint">Custom Relay Server</string>
+    <string name="settings_relay_unset">Disabled — configure a self-hosted relay endpoint to send over WAN</string>
+    <string name="settings_relay_configure">Configure</string>
+    <string name="settings_relay_dialog_title">Configure Relay Server</string>
+    <string name="settings_relay_host_label">Relay Host or IP</string>
+    <string name="settings_relay_port_label">Relay Port (1-65535)</string>
+    <string name="settings_relay_clear">Disable Relay</string>
+    <string name="settings_section_device">DEVICE IDENTITY</string>
+    <string name="settings_device_name_label">Broadcast Name</string>
+    <string name="settings_device_name_hint">Device name visible to nearby peers</string>
+    <string name="settings_save">Save</string>
+    <string name="settings_about_tagline">Offline &amp; Remote File Transfer Engine</string>
+
+    <!-- History & Diagnostics -->
+    <string name="history_clear_confirm_title">Clear Transfer History?</string>
+    <string name="history_clear_confirm_body">This permanently removes all saved transfer records from this device.</string>
+    <string name="receive_wifi_direct_fallback">Switch to Wi-Fi Direct</string>
+    <string name="app_split_bundle_label">Split APK Bundle (.apks)</string>
 </resources>

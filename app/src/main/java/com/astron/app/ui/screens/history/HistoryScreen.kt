@@ -27,34 +27,47 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NearMe
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.astron.app.R
 import com.astron.app.core.model.TransferDirection
 import com.astron.app.core.util.NetworkUtils
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
-import com.astron.app.ui.theme.CrimsonError
-import com.astron.app.ui.theme.EmeraldVerified
+import com.astron.app.ui.theme.ErrorAccent
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.SurfaceSubtle
 import com.astron.app.ui.theme.TextPrimary
 import com.astron.app.ui.theme.TextSecondary
+import com.astron.app.ui.theme.VerifiedAccent
+import com.astron.app.ui.theme.WarningAccent
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -67,6 +80,7 @@ fun HistoryScreen(
 ) {
     val historyList by viewModel.historyRecords.collectAsState()
     val dateFormat = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+    var showClearDialog by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize().background(CanvasLight)) {
         com.astron.app.ui.components.CosmicStarfield(starCount = 35)
@@ -88,7 +102,7 @@ fun HistoryScreen(
                     },
                     actions = {
                         if (historyList.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.clearHistory() }) {
+                            IconButton(onClick = { showClearDialog = true }) {
                                 Icon(
                                     imageVector = Icons.Default.DeleteSweep,
                                     contentDescription = "Clear History",
@@ -164,13 +178,13 @@ fun HistoryScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(if (isSend) CosmicCyan.copy(alpha = 0.12f) else EmeraldVerified.copy(alpha = 0.12f)),
+                                .background(if (isSend) CosmicAccent.copy(alpha = 0.14f) else VerifiedAccent.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isSend) Icons.Default.NearMe else Icons.AutoMirrored.Filled.CallReceived,
                                 contentDescription = if (isSend) "Sent" else "Received",
-                                tint = if (isSend) CosmicCyan else EmeraldVerified,
+                                tint = if (isSend) CosmicAccent else VerifiedAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -184,24 +198,34 @@ fun HistoryScreen(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "${record.fileCount} files • ${NetworkUtils.formatBytes(record.totalBytes)}",
+                                text = "${record.fileCount} ${if (record.fileCount == 1) "file" else "files"} • ${NetworkUtils.formatBytes(record.totalBytes)}",
                                 color = TextSecondary,
                                 fontSize = 12.sp,
                                 maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "$dateStr • ${record.transportType.displayName}",
-                                color = TextSecondary.copy(alpha = 0.7f),
+                                color = TextSecondary,
                                 fontSize = 11.sp,
                                 maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis
                             )
+                            if (!record.failureReason.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = record.failureReason,
+                                    color = ErrorAccent,
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -210,9 +234,9 @@ fun HistoryScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(
                                         when (record.status.lowercase()) {
-                                            "completed" -> EmeraldVerified.copy(alpha = 0.12f)
-                                            "cancelled" -> SurfaceSubtle
-                                            else -> CrimsonError.copy(alpha = 0.12f)
+                                            "completed" -> VerifiedAccent.copy(alpha = 0.14f)
+                                            "cancelled" -> WarningAccent.copy(alpha = 0.14f)
+                                            else -> ErrorAccent.copy(alpha = 0.14f)
                                         }
                                     )
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -220,9 +244,9 @@ fun HistoryScreen(
                                 Text(
                                     text = record.status,
                                     color = when (record.status.lowercase()) {
-                                        "completed" -> EmeraldVerified
-                                        "cancelled" -> TextSecondary
-                                        else -> CrimsonError
+                                        "completed" -> VerifiedAccent
+                                        "cancelled" -> WarningAccent
+                                        else -> ErrorAccent
                                     },
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
@@ -236,7 +260,7 @@ fun HistoryScreen(
                                 Icon(
                                     imageVector = Icons.Default.Delete,
                                     contentDescription = "Delete record",
-                                    tint = TextSecondary.copy(alpha = 0.5f),
+                                    tint = TextSecondary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -245,6 +269,31 @@ fun HistoryScreen(
                 }
             }
         }
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text(stringResource(R.string.history_clear_confirm_title), color = TextPrimary) },
+            text = { Text(stringResource(R.string.history_clear_confirm_body), color = TextSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearHistory()
+                        showClearDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorAccent, contentColor = Color.White)
+                ) {
+                    Text(stringResource(R.string.btn_clear_all), color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text(stringResource(R.string.btn_cancel), color = TextSecondary)
+                }
+            },
+            containerColor = SurfaceLight
+        )
     }
 }
 }

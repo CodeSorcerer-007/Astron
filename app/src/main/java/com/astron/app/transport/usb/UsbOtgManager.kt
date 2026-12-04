@@ -239,13 +239,20 @@ class UsbOtgManager @Inject constructor(
     ): Boolean = withContext(Dispatchers.IO) {
         val destinationFolder = File(targetDrive.path, "Astron_Export").also { it.mkdirs() }
         val totalBytes = items.sumOf { it.size }
+        if (targetDrive.freeSpaceBytes in 1 until totalBytes) {
+            _otgState.value = UsbOtgState.Error("Insufficient free space on ${targetDrive.name}")
+            return@withContext false
+        }
         var overallTransferred = 0L
 
         try {
             for (item in items) {
                 if (isCancelled()) break
 
-                val inStream = openItemInputStream(item) ?: continue
+                val inStream = openItemInputStream(item) ?: run {
+                    _otgState.value = UsbOtgState.Error("Unable to read ${item.name} for USB export")
+                    return@withContext false
+                }
                 val sanitizedName = CryptoManager.sanitizeFilename(item.name)
                 val targetFile = File(destinationFolder, sanitizedName)
 

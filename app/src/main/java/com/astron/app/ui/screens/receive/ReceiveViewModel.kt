@@ -12,14 +12,18 @@ import com.astron.app.core.util.QrCodeGenerator
 import com.astron.app.data.PreferencesRepository
 import com.astron.app.transfer.TransferEngine
 import com.astron.app.transport.hotspot.HotspotConfig
+import com.astron.app.transport.p2p.WifiDirectState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -48,13 +52,19 @@ class ReceiveViewModel @Inject constructor(
     private val _isHotspotMode = MutableStateFlow(false)
     val isHotspotMode: StateFlow<Boolean> = _isHotspotMode.asStateFlow()
 
+    private val _hotspotError = MutableStateFlow<String?>(null)
+    val hotspotError: StateFlow<String?> = _hotspotError.asStateFlow()
+
     val hotspotConfig: StateFlow<HotspotConfig?> = transferEngine.hotspotManager.hotspotConfig
 
+    private val _wifiDirectGroup = MutableStateFlow<WifiDirectState.GroupCreated?>(null)
+    val wifiDirectGroup: StateFlow<WifiDirectState.GroupCreated?> = _wifiDirectGroup.asStateFlow()
+
     val localIp: String?
-        get() = if (_isHotspotMode.value) {
-            hotspotConfig.value?.ipAddress ?: "192.168.43.1"
-        } else {
-            NetworkUtils.getLocalIpAddress()
+        get() = when {
+            _isHotspotMode.value -> hotspotConfig.value?.ipAddress ?: "192.168.43.1"
+            _wifiDirectGroup.value != null -> _wifiDirectGroup.value?.goIpAddress ?: "192.168.49.1"
+            else -> NetworkUtils.getLocalIpAddress()
         }
 
     init {
@@ -92,42 +102,90 @@ class ReceiveViewModel @Inject constructor(
 
     fun toggleHotspotMode() {
         val next = !_isHotspotMode.value
-        _isHotspotMode.value = next
+        _hotspotError.value = null
+        _wifiDirectGroup.value = null
         if (next) {
-            transferEngine.hotspotManager.startLocalHotspot(
-                onStarted = {
-                    generateQr()
-                },
-                onFailed = {
-                    _isHotspotMode.value = false
-                    generateQr()
+            _isHotspotMode.value = true
+            viewModelScope.launch {
+                // Release P2P / NAN interfaces first so single-concurrency Wi-Fi chips allow SoftAP
+                withContext(Dispatchers.IO) {
+                    transferEngine.prepareForDirectHotspot()
                 }
-            )
+                delay(180)
+                transferEngine.hotspotManager.startLocalHotspot(
+                    onStarted = {
+                        _hotspotError.value = null
+                        generateQr()
+                    },
+                    onFailed = { reason ->
+                        _isHotspotMode.value = false
+                        _hotspotError.value = reason
+                        transferEngine.resumeAwareAndDiscoveryAfterHotspot()
+                        generateQr()
+                    }
+                )
+            }
         } else {
+            _isHotspotMode.value = false
             transferEngine.hotspotManager.stopLocalHotspot()
+            transferEngine.resumeAwareAndDiscoveryAfterHotspot()
             generateQr()
         }
+    }
+
+    fun activateWifiDirectFallback() {
+        _hotspotError.value = null
+        _isHotspotMode.value = false
+        transferEngine.hotspotManager.stopLocalHotspot()
+        transferEngine.wifiAwareTransport.stop()
+        transferEngine.wifiDirectManager.createAutonomousGroup(
+            onCreated = { created ->
+                _wifiDirectGroup.value = created
+                generateQr()
+            },
+            onError = { err ->
+                _hotspotError.value = err
+                generateQr()
+            }
+        )
+    }
+
+    fun clearHotspotError() {
+        _hotspotError.value = null
     }
 
     fun generateQr() {
         val name = deviceName.value.ifBlank { NetworkUtils.getDefaultDeviceName() }
         val ip = localIp ?: "127.0.0.1"
         val config = hotspotConfig.value
+        val directGroup = _wifiDirectGroup.value
 
-        val payload = if (_isHotspotMode.value && config != null) {
-            PairingUtils.createPairingQr(
-                name = name,
-                ip = config.ipAddress,
-                port = PairingUtils.DEFAULT_PORT,
-                hotspotSsid = config.ssid,
-                hotspotPass = config.passphrase
-            )
-        } else {
-            PairingUtils.createPairingQr(
-                name = name,
-                ip = ip,
-                port = PairingUtils.DEFAULT_PORT
-            )
+        val payload = when {
+            _isHotspotMode.value && config != null -> {
+                PairingUtils.createPairingQr(
+                    name = name,
+                    ip = config.ipAddress,
+                    port = PairingUtils.DEFAULT_PORT,
+                    hotspotSsid = config.ssid,
+                    hotspotPass = config.passphrase
+                )
+            }
+            directGroup != null -> {
+                PairingUtils.createPairingQr(
+                    name = name,
+                    ip = directGroup.goIpAddress,
+                    port = PairingUtils.DEFAULT_PORT,
+                    hotspotSsid = directGroup.groupName,
+                    hotspotPass = directGroup.passphrase
+                )
+            }
+            else -> {
+                PairingUtils.createPairingQr(
+                    name = name,
+                    ip = ip,
+                    port = PairingUtils.DEFAULT_PORT
+                )
+            }
         }
         _qrBitmap.value = try {
             QrCodeGenerator.generateQrBitmap(payload, size = 320)
@@ -162,6 +220,10 @@ class ReceiveViewModel @Inject constructor(
         if (_isHotspotMode.value) {
             transferEngine.hotspotManager.stopLocalHotspot()
             _isHotspotMode.value = false
+        }
+        if (_wifiDirectGroup.value != null) {
+            transferEngine.wifiDirectManager.teardown()
+            _wifiDirectGroup.value = null
         }
     }
 

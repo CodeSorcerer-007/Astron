@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ScreenShare
@@ -67,6 +69,7 @@ import com.astron.app.ui.components.CameraQrScanner
 import com.astron.app.ui.components.CosmicStarfield
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
 import com.astron.app.ui.theme.EmeraldVerified
 import com.astron.app.ui.theme.SolarGold
@@ -89,36 +92,39 @@ fun LightDropScreen(
 ) {
     val selectedTab by viewModel.selectedTab.collectAsState()
     val cameraPermissionState = rememberPermissionState(Manifest.permission.CAMERA)
+    val accent = CosmicAccent
 
-    Scaffold(
-        containerColor = CanvasLight,
-        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
-        topBar = {
-            TopAppBar(
-                title = { Text("Light Drop (Zero-Radio)", color = TextPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextPrimary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = CanvasLight)
-            )
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            CosmicStarfield(starCount = 35)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CanvasLight)
+    ) {
+        CosmicStarfield(starCount = 35)
 
+        Scaffold(
+            containerColor = Color.Transparent,
+            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+            topBar = {
+                TopAppBar(
+                    title = { Text("Light Drop (Zero-Radio)", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = TextPrimary
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                )
+            }
+        ) { padding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -126,7 +132,7 @@ fun LightDropScreen(
                 PrimaryTabRow(
                     selectedTabIndex = selectedTab,
                     containerColor = SurfaceLight,
-                    contentColor = CosmicCyan,
+                    contentColor = accent,
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
                         .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
@@ -439,6 +445,8 @@ fun ReceiveOpticalView(viewModel: LightDropViewModel) {
     val receivedFrames by viewModel.receivedFrames.collectAsState()
     val totalExpected by viewModel.totalFramesExpected.collectAsState()
     val completedFile by viewModel.completedFile.collectAsState()
+    val isShaVerified by viewModel.isShaVerified.collectAsState()
+    val verificationError by viewModel.verificationError.collectAsState()
     val missingFrames = remember(receivedFrames, totalExpected) { viewModel.getMissingFrames() }
 
     val progress = if (totalExpected > 0) {
@@ -553,7 +561,26 @@ fun ReceiveOpticalView(viewModel: LightDropViewModel) {
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                if (totalExpected > 0) {
+                if (!verificationError.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WarningAmber,
+                            contentDescription = null,
+                            tint = com.astron.app.ui.theme.CrimsonError,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = verificationError!!,
+                            color = com.astron.app.ui.theme.CrimsonError,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                } else if (totalExpected > 0) {
                     if (missingFrames.isEmpty()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -566,7 +593,7 @@ fun ReceiveOpticalView(viewModel: LightDropViewModel) {
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "All frames captured • SHA-256 verified",
+                                text = if (isShaVerified) "All frames captured • SHA-256 verified" else "All frames captured • CRC32 verified",
                                 color = EmeraldVerified,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium

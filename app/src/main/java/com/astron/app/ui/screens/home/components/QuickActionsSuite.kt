@@ -24,15 +24,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astron.app.ui.theme.BorderLight
-import com.astron.app.ui.theme.CosmicCyan
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.ElectricBlue
+import com.astron.app.ui.theme.LocalAstronColors
 import com.astron.app.ui.theme.StellarViolet
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.TextPrimary
@@ -46,19 +51,24 @@ fun QuickActionsSuite(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val isDark = LocalAstronColors.current.isDark
+    val appsTint = if (isDark) Color(0xFFA78BFA) else StellarViolet
+    val webTint = CosmicAccent
+    val lightTint = if (isDark) Color(0xFF93C5FD) else ElectricBlue
 
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Installed Apps (APK) Quick Launcher
+        // Installed Apps (APK / APKS) Quick Launcher
         Column(
             modifier = Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(16.dp))
                 .background(SurfaceLight)
                 .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
-                .clickable {
+                .semantics(mergeDescendants = true) { contentDescription = "Share installed Android apps" }
+                .clickable(role = Role.Button) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onAppsClicked()
                 }
@@ -69,19 +79,19 @@ fun QuickActionsSuite(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(StellarViolet.copy(alpha = 0.12f)),
+                    .background(appsTint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Android,
-                    contentDescription = "Share Apps",
-                    tint = StellarViolet,
+                    contentDescription = null,
+                    tint = appsTint,
                     modifier = Modifier.size(20.dp)
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Apps (APK)",
+                text = "Apps",
                 color = TextPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -89,7 +99,7 @@ fun QuickActionsSuite(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Extract APK",
+                text = "APK & Bundles",
                 color = TextSecondary,
                 fontSize = 10.sp,
                 maxLines = 1,
@@ -104,7 +114,8 @@ fun QuickActionsSuite(
                 .clip(RoundedCornerShape(16.dp))
                 .background(SurfaceLight)
                 .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
-                .clickable {
+                .semantics(mergeDescendants = true) { contentDescription = "Open Web Drop browser sharing" }
+                .clickable(role = Role.Button) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onWebDropClicked()
                 }
@@ -115,13 +126,13 @@ fun QuickActionsSuite(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(CosmicCyan.copy(alpha = 0.12f)),
+                    .background(webTint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Wifi,
-                    contentDescription = "Web Drop",
-                    tint = CosmicCyan,
+                    contentDescription = null,
+                    tint = webTint,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -150,7 +161,8 @@ fun QuickActionsSuite(
                 .clip(RoundedCornerShape(16.dp))
                 .background(SurfaceLight)
                 .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
-                .clickable {
+                .semantics(mergeDescendants = true) { contentDescription = "Open Light Drop zero-radio optical QR transfer" }
+                .clickable(role = Role.Button) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onLightDropClicked()
                 }
@@ -161,13 +173,13 @@ fun QuickActionsSuite(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(ElectricBlue.copy(alpha = 0.12f)),
+                    .background(lightTint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.FlashOn,
-                    contentDescription = "Light Drop",
-                    tint = ElectricBlue,
+                    contentDescription = null,
+                    tint = lightTint,
                     modifier = Modifier.size(20.dp)
                 )
             }

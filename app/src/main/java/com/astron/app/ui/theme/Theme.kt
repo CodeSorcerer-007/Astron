@@ -33,20 +33,22 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = CosmicCyan,
-    onPrimary = Color.White,
+    primary = Color(0xFF60A5FA),
+    onPrimary = Color(0xFF060913),
     primaryContainer = Color(0xFF141F36),
     onPrimaryContainer = Color(0xFF93C5FD),
-    secondary = ElectricBlue,
-    onSecondary = Color.White,
+    secondary = Color(0xFF93C5FD),
+    onSecondary = Color(0xFF060913),
     background = Color(0xFF060913),
     onBackground = Color(0xFFF8FAFC),
     surface = Color(0xFF0D1424),
     onSurface = Color(0xFFF8FAFC),
     surfaceVariant = Color(0xFF141F36),
-    onSurfaceVariant = Color(0xFF94A3B8),
+    onSurfaceVariant = Color(0xFFA3B3C6),
     outline = Color(0xFF1E2D4A),
-    error = CrimsonError
+    outlineVariant = Color(0xFF2A3D61),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF060913)
 )
 
 private fun Context.findActivity(): Activity? {

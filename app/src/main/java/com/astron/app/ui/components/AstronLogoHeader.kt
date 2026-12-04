@@ -27,18 +27,57 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astron.app.R
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
 import com.astron.app.ui.theme.ElectricBlue
-import com.astron.app.ui.theme.SpaceBlack
-import com.astron.app.ui.theme.SpaceDark
+import com.astron.app.ui.theme.StellarViolet
 import com.astron.app.ui.theme.TextPrimary
 import com.astron.app.ui.theme.TextSecondary
+
+/**
+ * Shared circularly clipped medallion wrapper around astron_logo so the emblem sits cleanly
+ * inside orbital rings and glass surfaces without square edge clipping.
+ */
+@Composable
+fun AstronBrandMark(
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    val ringAccent = CosmicAccent
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .border(
+                width = 1.5.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        ringAccent.copy(alpha = 0.7f),
+                        StellarViolet.copy(alpha = 0.45f)
+                    )
+                ),
+                shape = CircleShape
+            )
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.astron_logo),
+            contentDescription = "Astron Logo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+        )
+    }
+}
 
 @Composable
 fun AstronLogoHeader(
@@ -111,10 +150,8 @@ fun AstronLogoHeader(
             )
 
             // Central Brand Logo
-            Image(
-                painter = painterResource(id = R.drawable.astron_logo),
-                contentDescription = "Astron Logo",
-                modifier = Modifier.size(if (compact) 60.dp else 92.dp)
+            AstronBrandMark(
+                size = if (compact) 60.dp else 92.dp
             )
         }
 

@@ -13,13 +13,15 @@ import io.ktor.client.engine.android.Android
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
-import io.ktor.http.HttpMethod
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readBytes
 import io.ktor.websocket.readText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +31,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.Closeable
 import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -58,15 +61,31 @@ sealed class RelayConnectionState {
 class InternetRelayTransport @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val storageManager: StorageManager
-) {
+) : Closeable {
     companion object {
         private const val TAG = "InternetRelayTransport"
         const val DEFAULT_RELAY_HOST = "relay.astron.app"
         const val DEFAULT_RELAY_PORT = 443
         const val CHUNK_SIZE = 64 * 1024 // 64 KB for internet streaming
+
+        /**
+         * Pure JVM-testable helper advancing sequential multi-file stream cursor without double-incrementing
+         * when both byte-count completion and FILE_END control frame arrive for the same file.
+         */
+        internal fun advanceFileIndex(
+            currentIndex: Int,
+            alreadyFinishedCurrentFile: Boolean
+        ): Pair<Int, Boolean> {
+            return if (alreadyFinishedCurrentFile) {
+                currentIndex to false
+            } else {
+                (currentIndex + 1) to false
+            }
+        }
     }
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val client by lazy {
         HttpClient(Android) {
@@ -101,12 +120,8 @@ class InternetRelayTransport @Inject constructor(
 
             var isTransferSuccess = false
 
-            client.webSocket(
-                method = HttpMethod.Get,
-                host = relayHost,
-                port = relayPort,
-                path = "/ws/transfer"
-            ) {
+            val scheme = if (relayPort == 443) "wss" else "ws"
+            client.webSocket(urlString = "$scheme://$relayHost:$relayPort/ws/transfer") {
                 activeSession = this
 
                 // 1. Send JOIN message
@@ -164,24 +179,27 @@ class InternetRelayTransport @Inject constructor(
 
                     if (item.size > 0L) {
                         val inputStream = openItemInputStream(item)
-                        if (inputStream != null) {
-                            val md5OrSha = MessageDigest.getInstance("SHA-256")
-                            inputStream.use { stream ->
-                                var bytesRead: Int
-                                while (stream.read(buffer).also { bytesRead = it } != -1) {
-                                    if (isCancelled()) break
-                                    awaitUnpause()
+                        if (inputStream == null) {
+                            Log.e(TAG, "Unable to read ${item.name} for Internet Relay send")
+                            _connectionState.value = RelayConnectionState.Error("Cannot read ${item.name}")
+                            return@webSocket
+                        }
+                        val md5OrSha = MessageDigest.getInstance("SHA-256")
+                        inputStream.use { stream ->
+                            var bytesRead: Int
+                            while (stream.read(buffer).also { bytesRead = it } != -1) {
+                                if (isCancelled()) break
+                                awaitUnpause()
 
-                                    val rawChunk = if (bytesRead == CHUNK_SIZE) buffer else buffer.copyOf(bytesRead)
-                                    md5OrSha.update(rawChunk)
-                                    val encryptedChunk = CryptoManager.encryptPayload(rawChunk, sessionKey)
+                                val rawChunk = if (bytesRead == CHUNK_SIZE) buffer else buffer.copyOf(bytesRead)
+                                md5OrSha.update(rawChunk)
+                                val encryptedChunk = CryptoManager.encryptPayload(rawChunk, sessionKey)
 
-                                    // Send binary frame
-                                    send(Frame.Binary(true, encryptedChunk))
+                                // Send binary frame
+                                send(Frame.Binary(true, encryptedChunk))
 
-                                    totalTransferred += bytesRead
-                                    onProgress(totalTransferred, totalBytes, item.name)
-                                }
+                                totalTransferred += bytesRead
+                                onProgress(totalTransferred, totalBytes, item.name)
                             }
                         }
                     } else {
@@ -242,12 +260,8 @@ class InternetRelayTransport @Inject constructor(
             val sessionKey = CryptoManager.deriveKeyFromSecret(pairingCode)
             var isTransferSuccess = false
 
-            client.webSocket(
-                method = HttpMethod.Get,
-                host = relayHost,
-                port = relayPort,
-                path = "/ws/transfer"
-            ) {
+            val scheme = if (relayPort == 443) "wss" else "ws"
+            client.webSocket(urlString = "$scheme://$relayHost:$relayPort/ws/transfer") {
                 activeSession = this
 
                 // 1. Send JOIN message as RECEIVER
@@ -262,6 +276,7 @@ class InternetRelayTransport @Inject constructor(
 
                 var manifest: TransferManifest? = null
                 var currentItemIndex = 0
+                var currentFileCompletedBySize = false
                 var currentOutputFile: File? = null
                 var currentOutputStream: java.io.FileOutputStream? = null
                 var currentFileTransferred = 0L
@@ -285,6 +300,7 @@ class InternetRelayTransport @Inject constructor(
 
                 fun prepareFile(index: Int) {
                     currentItemIndex = index
+                    currentFileCompletedBySize = false
                     val activeManifest = manifest ?: return
                     if (index in activeManifest.items.indices) {
                         val item = activeManifest.items[index]
@@ -329,15 +345,22 @@ class InternetRelayTransport @Inject constructor(
                                         if (item.size == 0L) {
                                             finishCurrentFile(markCompleted = true)
                                             currentItemIndex++
+                                            currentFileCompletedBySize = false
                                         }
                                     }
                                 }
                                 "FILE_END" -> {
-                                    finishCurrentFile(markCompleted = true)
-                                    currentItemIndex++
+                                    if (!currentFileCompletedBySize) {
+                                        finishCurrentFile(markCompleted = true)
+                                    }
+                                    val (nextIdx, flag) = advanceFileIndex(currentItemIndex, currentFileCompletedBySize)
+                                    currentItemIndex = nextIdx
+                                    currentFileCompletedBySize = flag
                                 }
                                 "COMPLETE" -> {
-                                    finishCurrentFile(markCompleted = true)
+                                    if (!currentFileCompletedBySize) {
+                                        finishCurrentFile(markCompleted = true)
+                                    }
                                     isTransferSuccess = true
                                     break
                                 }
@@ -363,6 +386,7 @@ class InternetRelayTransport @Inject constructor(
                             if (currentItem != null && currentFileTransferred >= currentItem.size) {
                                 finishCurrentFile(markCompleted = true)
                                 currentItemIndex++
+                                currentFileCompletedBySize = true
                             }
                         }
                         else -> Unit
@@ -372,6 +396,8 @@ class InternetRelayTransport @Inject constructor(
 
             _connectionState.value = RelayConnectionState.Idle
             isTransferSuccess
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Log.e(TAG, "Error in receiveViaRelay", e)
             _connectionState.value = RelayConnectionState.Error(e.message ?: "Relay receive failed")
@@ -381,12 +407,12 @@ class InternetRelayTransport @Inject constructor(
         }
     }
 
-    fun close() {
+    override fun close() {
         try {
             val session = activeSession
             activeSession = null
             if (session != null) {
-                CoroutineScope(Dispatchers.IO).launch {
+                cleanupScope.launch {
                     try {
                         session.close()
                     } catch (e: Exception) {

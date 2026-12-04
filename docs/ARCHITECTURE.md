@@ -61,8 +61,10 @@ Astron adheres to clean architectural separation with distinct layers:
   - `PairingUtils.kt`: Generates and parses unified `astron://pair` QR codes and standard `WIFI:S:..;P:..;;` format.
   - `SoundFeedbackManager.kt`: Hardware-synthesized tone chimes for Transfer Start, Incoming Alerts, and Verified Completion with global one-tap mute state.
   - `QrCodeGenerator.kt`: High-contrast QR bitmaps via ZXing.
-- **`nfc/NfcManager.kt`**:
-  - NDEF tap-to-pair with automated multi-radio handshake negotiation (Wi-Fi Direct, Bluetooth, LAN, Hotspot) when devices are held back-to-back.
+- **`nfc/AstronNfcHceService.kt` & `NfcManager.kt`**:
+  - NFC Forum Type 4 Tag Host Card Emulation (`AID D2760000850101`, `Type4NdefTagEngine` ISO-DEP APDU state machine) paired with `NfcReaderMode` for reliable tap-to-pair across Android 10–16 without deprecated Android Beam.
+- **`util/AppFileManager.kt` & `storage/FileBrowserManager.kt`**:
+  - Scoped package querying (`<queries>` manifest entries) and automatic packaging of split APKs (`base.apk` + `split_config.*.apk`) into `.apks` ZIP archives.
 
 ---
 
@@ -70,15 +72,21 @@ Astron adheres to clean architectural separation with distinct layers:
 
 - **`lan/LanTransport.kt` (Multi-Stream TCP & Dynamic RTT Scaling)**:
   - **Discovery**: Zero-configuration discovery using `NsdManager` advertising `_astron._tcp.` on port `52737`.
-  - **Multi-Stream Socket Acceleration**: When `TransferPriority.MAX_SPEED` is enabled and multiple files are queued, spawns up to **3 parallel TCP sockets** with `sessionToken` authorization, saturating high-bandwidth 5 GHz/6 GHz channels up to 80+ MB/s.
-  - **Dynamic Chunk RTT Adaptation**: Automatically measures handshake and streaming round-trip time (RTT), dynamically scaling chunk buffer sizes from 32 KB (on high-jitter or congested links) up to 512 KB (on ultra-low latency Wi-Fi 7 / MLO connections).
+  - **Multi-Stream Socket Acceleration**: When `TransferPriority.MAX_SPEED` is enabled and multiple files are queued, spawns up to **3 parallel TCP sockets** with `sessionToken` authorization, maximizing utilization on 5 GHz/6 GHz channels.
+  - **Dynamic Chunk RTT Adaptation**: Automatically measures handshake and streaming round-trip time (RTT), dynamically scaling chunk buffer sizes from 32 KB (on high-jitter or congested links) up to 512 KB (on low-latency local Wi-Fi connections).
   - **Session Approval Cache**: Maintains an in-memory `approvedSessions` concurrent set so parallel streams for the same transfer batch bypass duplicate authorization dialogs.
   - **Socket Tuning**: Enforces `tcpNoDelay = true` and dynamic `sendBufferSize`/`receiveBufferSize` scaling from 64 KB up to 256 KB.
 
 - **`hotspot/HotspotManager.kt` (Offline Zero-Router Hotspot)**:
-  - **SoftAP Hotspot**: Initiates Android `LocalOnlyHotspot` (Android 8.0+, API 26+) when no external Wi-Fi router is available.
+  - **SoftAP Hotspot**: Initiates Android `LocalOnlyHotspot` (Android 8.0+, API 26+) after pausing `WifiAwareTransport` & NSD (`prepareForDirectHotspot()`) to prevent HAL channel conflicts, and surfaces explicit fallback to Wi-Fi Direct when SoftAP cannot start.
   - **Dynamic Credentials**: Extracts system-assigned SoftAP SSID and WPA2/WPA3 passphrase, packaging them into the receiver's pairing QR code.
-  - **Client Auto-Connect**: Uses `WifiNetworkSpecifier` (API 29+) to automatically bind network traffic directly to the receiver's hotspot without affecting the device's internet default routing.
+  - **Client Auto-Connect**: Uses `WifiNetworkSpecifier` (API 29+) with a 25-second timeout to bind traffic directly to the receiver's hotspot without altering default internet routing.
+
+- **`aware/WifiAwareTransport.kt` (Wi-Fi Aware NAN IPv6 Data Path)**:
+  - IEEE 802.11aq Neighbor Awareness Networking with genuine `WifiAwareNetworkSpecifier` data-path establishment and peer IPv6 address negotiation (`establishDataPath` / `openResponderDataPath`).
+
+- **`internet/InternetRelayTransport.kt` (Self-Hosted WebSocket Relay)**:
+  - Disabled by default; connects only to a user-configured self-hosted relay endpoint in Settings (`Remote Internet Relay`) and fails explicitly with an actionable message if unconfigured.
 
 - **`webdrop/WebDropServer.kt` (Zero-App HTTP Micro-Server)**:
   - Embedded micro HTTP server running on port `8080` (auto-falls back across `8080`–`8095`).
@@ -96,7 +104,7 @@ Astron adheres to clean architectural separation with distinct layers:
 - **`ble/BleBeaconManager.kt` (BLE Background Beaconing)**:
   - Low-power Bluetooth Low Energy advertising (`ASTRON_SERVICE_UUID: 0000a570-0000-1000-8000-00805f9b34fb`) and scanning.
   - Allows instant peer discovery even when one device's screen is locked or Wi-Fi is sleeping.
-  - 16-byte packed frame encoding device name, capabilities bitmask, and listening port with calibrated RSSI proximity mapping.
+  - Compact v1 (`<=16B`) and v2 (`<=20B`, optional IPv4 address) frames encoding device name, capabilities bitmask, and listening port with calibrated RSSI proximity mapping.
 
 - **`upnp/UpnpPortMapper.kt` (UPnP / NAT-PMP WAN Port Mapping)**:
   - SSDP M-SEARCH discovery of router Internet Gateway Devices (IGD).
@@ -135,17 +143,17 @@ Astron adheres to clean architectural separation with distinct layers:
 ### 2.4 Presentation Layer (`com.astron.app.ui`)
 - **Modular Sub-Composable Architecture (`screens/home/components/`)**:
   - Deconstructed `HomeScreen` into 10 high-cohesion, isolated composables: `HomeTopBar`, `HomeWifiWarningBanner`, `InterruptedSessionCard`, `StorageTelemetryCard`, `PrimaryActionCards`, `QuickActionsSuite`, `LatestFileCard`, `RecentTransfersCard`, `HomePermissionSheet`, `HomeDiagnosticsSheet`.
-- **Cosmic Celestial Theme**: Modern OLED-optimized palette featuring Cosmic Cyan, Electric Blue, Stellar Violet, and Surface Elevation tokens with dynamic CompositionLocal token switching.
+- **Cosmic Celestial Theme**: Light theme and high-contrast Cosmic Obsidian Dark theme featuring WCAG AA accessible semantic tokens (`CosmicAccent`, `VerifiedAccent`, `ErrorAccent`), unified `Role.Switch`/`Role.Checkbox` toggle rows (zero `NAF` nodes), and `failureReason` history diagnostics.
 - **Dynamic Micro-Interactions**:
-  - `CosmicStarfield`: Procedurally rendered twinkling canvas background across all primary screens.
-  - `HomeDiagnosticsSheet`: Bottom modal displaying live network interfaces, local IPs, active ports, and storage metrics.
+  - `CosmicStarfield`: Procedurally rendered twinkling canvas background respecting system `ANIMATOR_DURATION_SCALE == 0f` reduced-motion preferences.
+  - `HomeDiagnosticsSheet`: Bottom modal displaying live network interfaces, local IPs, STA+AP concurrency, NFC HCE state, and storage metrics.
   - `TransferScreen`: Holographic speedometer gauge with live MB/s, ETA, and progress arc.
 
 ---
 
 ## 3. Memory & Threading Model
 
-- **Constant Memory Footprint**: Bounded buffer streaming (`64 KB` – `256 KB` per socket chunk). Memory usage stays under 35 MB regardless of whether a 5 MB photo or a 100 GB file archive is transferred.
+- **Bounded Streaming Footprint**: Uses streaming `CipherInputStream` / file-backed I/O with dynamic chunk buffers (`32 KB` – `512 KB` per socket chunk on LAN, `64 KB` buffers on Web Drop, `256`-chunk LRU cache on Multicast) so large files are transferred incrementally without loading whole files into RAM.
 - **Coroutines & Thread Safety**:
   - `Dispatchers.IO`: File reads/writes, multi-stream TCP socket handling, HTTP server operations.
   - `Dispatchers.Default`: AES-256-GCM encryption/decryption, SHA-256 streaming hashing, CRC32 checks, and ZXing QR generation.

@@ -25,7 +25,7 @@ object QrCodeGenerator {
             val safeSize = if (size > 0) size else 1
             return try {
                 val bitmap = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
-                bitmap?.eraseColor(backgroundColor)
+                bitmap.eraseColor(backgroundColor)
                 bitmap
             } catch (_: Throwable) {
                 null
@@ -53,12 +53,12 @@ object QrCodeGenerator {
             }
 
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bitmap?.setPixels(pixels, 0, width, 0, 0, width, height)
+            bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
             bitmap
         } catch (_: Throwable) {
             try {
                 val fallback = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-                fallback?.eraseColor(backgroundColor)
+                fallback.eraseColor(backgroundColor)
                 fallback
             } catch (_: Throwable) {
                 null

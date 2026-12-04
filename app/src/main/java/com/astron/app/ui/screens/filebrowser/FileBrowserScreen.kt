@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -14,18 +15,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -77,8 +82,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,7 +99,10 @@ import com.astron.app.core.util.AppFileManager
 import com.astron.app.core.storage.BrowserFileItem
 import com.astron.app.core.storage.FileCategory
 import com.astron.app.core.storage.FileSortOrder
+import com.astron.app.ui.components.CosmicStarfield
 import com.astron.app.ui.components.FilePreviewSheet
+import com.astron.app.ui.theme.CanvasLight
+import com.astron.app.ui.theme.CosmicCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,119 +130,141 @@ fun FileBrowserScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text("Select Files", fontWeight = FontWeight.Bold)
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showSortMenu = true }) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
-                    }
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Newest first") },
-                            onClick = {
-                                viewModel.updateSortOrder(FileSortOrder.DATE_DESC)
-                                showSortMenu = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Oldest first") },
-                            onClick = {
-                                viewModel.updateSortOrder(FileSortOrder.DATE_ASC)
-                                showSortMenu = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Largest first") },
-                            onClick = {
-                                viewModel.updateSortOrder(FileSortOrder.SIZE_DESC)
-                                showSortMenu = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Smallest first") },
-                            onClick = {
-                                viewModel.updateSortOrder(FileSortOrder.SIZE_ASC)
-                                showSortMenu = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Name (A-Z)") },
-                            onClick = {
-                                viewModel.updateSortOrder(FileSortOrder.NAME_ASC)
-                                showSortMenu = false
-                            }
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        },
-        bottomBar = {
-            AnimatedVisibility(
-                visible = uiState.totalSelectedCount > 0,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                    tonalElevation = 8.dp
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "${uiState.totalSelectedCount} file${if (uiState.totalSelectedCount > 1) "s" else ""} selected",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CanvasLight)
+    ) {
+        CosmicStarfield(starCount = 30)
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text("Select Files", fontWeight = FontWeight.Bold)
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { showSortMenu = true }) {
+                            Icon(imageVector = Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Newest first") },
+                                onClick = {
+                                    viewModel.updateSortOrder(FileSortOrder.DATE_DESC)
+                                    showSortMenu = false
+                                }
                             )
-                            Text(
-                                text = AppFileManager.formatFileSize(uiState.totalSelectedBytes),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
+                            DropdownMenuItem(
+                                text = { Text("Oldest first") },
+                                onClick = {
+                                    viewModel.updateSortOrder(FileSortOrder.DATE_ASC)
+                                    showSortMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Largest first") },
+                                onClick = {
+                                    viewModel.updateSortOrder(FileSortOrder.SIZE_DESC)
+                                    showSortMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Smallest first") },
+                                onClick = {
+                                    viewModel.updateSortOrder(FileSortOrder.SIZE_ASC)
+                                    showSortMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Name (A-Z)") },
+                                onClick = {
+                                    viewModel.updateSortOrder(FileSortOrder.NAME_ASC)
+                                    showSortMenu = false
+                                }
                             )
                         }
-
-                        Button(
-                            onClick = {
-                                hapticEngine?.heavyClick()
-                                val selected = viewModel.getSelectedTransferItems()
-                                onConfirmSelection(selected)
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary
-                            )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent
+                    )
+                )
+            },
+            bottomBar = {
+                AnimatedVisibility(
+                    visible = uiState.totalSelectedCount > 0,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                        tonalElevation = 8.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(imageVector = Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Send")
+                            Column {
+                                Text(
+                                    text = "${uiState.totalSelectedCount} file${if (uiState.totalSelectedCount > 1) "s" else ""} selected",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = AppFileManager.formatFileSize(uiState.totalSelectedBytes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (!uiState.isPreparingSelection) {
+                                        hapticEngine?.heavyClick()
+                                        viewModel.confirmSelection(onConfirmSelection)
+                                    }
+                                },
+                                enabled = !uiState.isPreparingSelection,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CosmicCyan,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                if (uiState.isPreparingSelection) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Preparing...", color = Color.White)
+                                } else {
+                                    Icon(imageVector = Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Send", color = Color.White)
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-    ) { paddingValues ->
+        ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -400,6 +432,7 @@ fun FileBrowserScreen(
                 }
             }
         }
+        }
     }
 
     // Modal Preview Sheet
@@ -437,7 +470,11 @@ private fun MediaGridCard(
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(RoundedCornerShape(12.dp))
-            .clickable { onToggle() }
+            .toggleable(
+                value = isSelected,
+                role = Role.Checkbox,
+                onValueChange = { onToggle() }
+            )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             AsyncImage(
@@ -454,6 +491,26 @@ private fun MediaGridCard(
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                 )
+            }
+
+            // Preview Badge (Top Start)
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.52f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .size(26.dp)
+                    .clickable { onPreview() }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Preview",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
 
             // Selection Check Badge (Top End)
@@ -514,7 +571,11 @@ private fun FileListCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onToggle() }
+            .toggleable(
+                value = isSelected,
+                role = Role.Checkbox,
+                onValueChange = { onToggle() }
+            )
     ) {
         Row(
             modifier = Modifier
@@ -522,26 +583,61 @@ private fun FileListCard(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Category Icon
+            // Category or Real App Icon
+            val context = LocalContext.current
+            val appIconBitmap = remember(item.packageName) {
+                if (item.isAppPackage && !item.packageName.isNullOrBlank()) {
+                    try {
+                        val drawable = context.packageManager.getApplicationIcon(item.packageName)
+                        val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 96
+                        val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 96
+                        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                        val canvas = android.graphics.Canvas(bmp)
+                        drawable.setBounds(0, 0, canvas.width, canvas.height)
+                        drawable.draw(canvas)
+                        bmp
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else null
+            }
+
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    val icon = when (item.category) {
-                        FileCategory.AUDIO -> Icons.Default.AudioFile
-                        FileCategory.DOCS -> Icons.Default.Description
-                        FileCategory.APKS -> Icons.Default.Android
-                        FileCategory.DOWNLOADS -> Icons.AutoMirrored.Filled.InsertDriveFile
-                        else -> Icons.AutoMirrored.Filled.InsertDriveFile
+                    if (appIconBitmap != null) {
+                        androidx.compose.foundation.Image(
+                            bitmap = appIconBitmap.asImageBitmap(),
+                            contentDescription = item.name,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                    } else if (item.mimeType.startsWith("image/") || item.mimeType.startsWith("video/")) {
+                        AsyncImage(
+                            model = item.uri,
+                            contentDescription = item.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        val icon = when (item.category) {
+                            FileCategory.AUDIO -> Icons.Default.AudioFile
+                            FileCategory.DOCS -> Icons.Default.Description
+                            FileCategory.APKS -> Icons.Default.Android
+                            FileCategory.DOWNLOADS -> Icons.AutoMirrored.Filled.InsertDriveFile
+                            else -> Icons.AutoMirrored.Filled.InsertDriveFile
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
                 }
             }
 
@@ -555,10 +651,19 @@ private fun FileListCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val friendlyMime = when {
+                    item.isSplitBundle || item.name.endsWith(".apks", ignoreCase = true) -> "Split APK Bundle (.apks)"
+                    item.mimeType == "application/vnd.android.package-archive" -> "Android APK"
+                    item.mimeType == "application/zip" -> "ZIP Archive"
+                    item.mimeType == "application/pdf" -> "PDF Document"
+                    else -> item.mimeType
+                }
                 Text(
-                    text = "${AppFileManager.formatFileSize(item.size)} • ${item.mimeType}",
+                    text = "${AppFileManager.formatFileSize(item.size)} • $friendlyMime",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -571,10 +676,11 @@ private fun FileListCard(
                 )
             }
 
-            // Selection Checkbox Badge
+            // Selection Checkbox Badge (crisp outlined ring when unselected, solid cobalt check when selected)
             Surface(
                 shape = CircleShape,
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                color = if (isSelected) CosmicCyan else Color.Transparent,
+                border = if (isSelected) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier.size(22.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {

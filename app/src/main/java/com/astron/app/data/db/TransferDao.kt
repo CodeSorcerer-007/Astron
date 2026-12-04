@@ -57,6 +57,14 @@ interface TransferDao {
         now: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE transfer_files SET bytesTransferred = CASE WHEN :finalBytes > 0 THEN :finalBytes ELSE size END, lastCheckpointOffset = CASE WHEN :finalBytes > 0 THEN :finalBytes ELSE size END, status = :status, updatedAt = :now WHERE fileId = :fileId")
+    suspend fun markFileStatus(
+        fileId: String,
+        finalBytes: Long,
+        status: ItemStatus,
+        now: Long = System.currentTimeMillis()
+    )
+
     @Query("UPDATE transfer_sessions SET isInterrupted = 1 WHERE state IN (:inProgressStates)")
     suspend fun markActiveSessionsAsInterrupted(
         inProgressStates: List<SessionState> = listOf(SessionState.TRANSFERRING, SessionState.CONNECTING)

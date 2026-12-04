@@ -138,13 +138,15 @@ class TransferPersistenceManager @Inject constructor(
         }
     }
 
-    suspend fun markFileCompleted(fileId: String, verified: Boolean) = withContext(Dispatchers.IO) {
+    suspend fun markFileCompleted(
+        fileId: String,
+        verified: Boolean,
+        transferredBytes: Long = 0L
+    ) = withContext(Dispatchers.IO) {
         try {
-            transferDao.updateFileCheckpoint(
+            transferDao.markFileStatus(
                 fileId = fileId,
-                transferred = 0L,
-                offset = 0L,
-                chunkIndex = 0,
+                finalBytes = transferredBytes,
                 status = if (verified) ItemStatus.COMPLETED else ItemStatus.FAILED
             )
         } catch (e: Exception) {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -176,7 +178,8 @@ fun AppPickerSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(300.dp),
+                        .weight(1f, fill = false)
+                        .heightIn(min = 220.dp, max = 300.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     CosmicOrbitLoader(
@@ -188,7 +191,8 @@ fun AppPickerSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(300.dp),
+                        .weight(1f, fill = false)
+                        .heightIn(min = 220.dp, max = 300.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -201,7 +205,8 @@ fun AppPickerSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(360.dp),
+                        .weight(1f, fill = false)
+                        .heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(filteredApps, key = { it.packageName }) { app ->
@@ -224,7 +229,7 @@ fun AppPickerSheet(
                                     if (isSelected) CosmicCyan else BorderLight,
                                     RoundedCornerShape(14.dp)
                                 )
-                                .clickable {
+                                .clickable(role = Role.Checkbox) {
                                     if (isSelected) {
                                         selectedPackages.remove(app.packageName)
                                     } else {
@@ -273,7 +278,11 @@ fun AppPickerSheet(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "${NetworkUtils.formatBytes(app.size)} • ${app.packageName}",
+                                    text = buildString {
+                                        append(NetworkUtils.formatBytes(app.size))
+                                        if (app.isSplitBundle) append(" • Split (.apks)")
+                                        append(" • ${app.packageName}")
+                                    },
                                     color = TextSecondary,
                                     fontSize = 11.sp,
                                     maxLines = 1,
@@ -326,8 +335,13 @@ fun AppPickerSheet(
                     disabledContainerColor = SurfaceHover
                 )
             ) {
+                val appCount = selectedPackages.size
                 Text(
-                    text = if (selectedPackages.isEmpty()) "Select Apps to Share" else "Add ${selectedPackages.size} Apps to Send Queue",
+                    text = if (appCount == 0) {
+                        "Select Apps to Share"
+                    } else {
+                        "Add $appCount ${if (appCount == 1) "App" else "Apps"} to Send Queue"
+                    },
                     color = if (selectedPackages.isEmpty()) TextSecondary else Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp

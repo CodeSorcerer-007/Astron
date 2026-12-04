@@ -1,0 +1,86 @@
+name: Android CI & Release Build
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - master
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-build:
+    name: Build, Unit Tests, Lint & Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x gradlew
+
+      - name: Compile Debug, Unit Tests & AndroidTest Sources
+        run: ./gradlew compileDebugKotlin compileDebugUnitTestKotlin compileDebugAndroidTestKotlin --console=plain
+
+      - name: Run JVM Unit & Integration Tests
+        run: ./gradlew testDebugUnitTest --console=plain
+
+      - name: Run Android Lint
+        run: ./gradlew lintDebug --console=plain
+
+      - name: Configure Optional Release Keystore
+        if: ${{ secrets.ASTRON_KEYSTORE_BASE64 != '' }}
+        env:
+          ASTRON_KEYSTORE_BASE64: ${{ secrets.ASTRON_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ASTRON_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/astron-release.jks"
+          echo "ASTRON_KEYSTORE_PATH=${{ runner.temp }}/astron-release.jks" >> "$GITHUB_ENV"
+
+      - name: Assemble Debug & Minified Release APKs
+        env:
+          ASTRON_KEYSTORE_PASSWORD: ${{ secrets.ASTRON_KEYSTORE_PASSWORD }}
+          ASTRON_KEY_ALIAS: ${{ secrets.ASTRON_KEY_ALIAS }}
+          ASTRON_KEY_PASSWORD: ${{ secrets.ASTRON_KEY_PASSWORD }}
+        run: ./gradlew assembleDebug assembleRelease --console=plain
+
+      - name: Upload Test & Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: astron-reports
+          if-no-files-found: ignore
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+
+      - name: Upload Built APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: astron-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release.apk

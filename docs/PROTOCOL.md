@@ -94,7 +94,7 @@ For each file item in the manifest:
 
 #### Dynamic Chunk RTT Adaptation Mechanism:
 Astron dynamically calibrates chunk payload sizes based on live round-trip latency (RTT) measured during the TCP handshake and real-time socket write durations:
-- **RTT < 15ms (Wi-Fi 7 / MLO / Multi-gigabit LAN)**: 512 KB chunks to minimize framing overhead and maximize channel saturation.
+- **RTT < 15ms (Low-latency Gigabit / Local Wi-Fi)**: 512 KB chunks to minimize framing overhead and maximize channel saturation.
 - **RTT < 40ms (5 GHz Wi-Fi)**: 256 KB chunks.
 - **RTT < 100ms (Standard Wi-Fi)**: 128 KB chunks.
 - **RTT < 200ms (Jittery / Congested Wi-Fi)**: 64 KB chunks.
@@ -111,7 +111,7 @@ When operating in locations without an external Wi-Fi router (outdoors, flights,
 2. The operating system assigns a dedicated SoftAP SSID (e.g. `AndroidShare_8492`) and WPA2/WPA3 passphrase.
 3. Receiver encodes these credentials directly into the unified pairing QR code.
 4. Sender scans the QR code; if not already on the same subnet, sender's `HotspotManager` utilizes Android `WifiNetworkSpecifier` (API 29+) to automatically bind to the receiver's local hotspot without touching cellular or system routing.
-5. Standard high-speed TCP socket streaming begins over direct 5 GHz Wi-Fi at up to **80+ MB/s**.
+5. Standard high-speed TCP socket streaming begins over the direct SoftAP link.
 
 ---
 
@@ -144,7 +144,7 @@ Light Drop uses visual high-density QR code sequencing to transmit files through
 Each visual frame is encoded as a compact ASCII string:
 
 ```
-ASTL:<version>:<sessionId>:<frameIndex>:<totalFrames>:<crc32>:<base64Payload>
+ASTL:<version>:<sessionId>:<frameIndex>:<totalFrames>:<crc32>:<base64Payload>[:<encodedFileName>[:<fileSha256>]]
 ```
 
 Where:
@@ -155,6 +155,7 @@ Where:
 - `totalFrames`: Total number of packets required to reconstruct the file.
 - `crc32`: Long decimal CRC32 checksum of the decoded binary payload chunk.
 - `base64Payload`: Standard Base64 encoded payload chunk.
+- `encodedFileName` / `fileSha256`: Optional Base64-encoded filename and lowercase SHA-256 digest attached to frame `0` for end-to-end reconstruction verification.
 
 ### 4.3 Sparse Reconstruction & Missing Frame Diagnostics
 1. Receiver camera scans QR frames at 12–25 FPS.
@@ -184,11 +185,10 @@ Astron utilizes Bluetooth Low Energy (BLE) background advertising to allow devic
 - **Advertisement Mode**: `ADVERTISE_MODE_LOW_POWER` / `TX_POWER_MEDIUM`
 - **Scan Mode**: `SCAN_MODE_LOW_LATENCY` (foreground) / `SCAN_MODE_BALANCED` (background)
 
-### 6.1 Beacon Packet Wire Layout (16-Byte Compact Frame)
+### 6.1 Beacon Packet Wire Layout (v1 16B / v2 20B Frame)
 ```
-┌───────────────┬──────────────┬──────────────────┬─────────────────────────────┐
-│ Version (1B)  │ Flags (1B)   │ Port (2B Big-End)│ Device Name (up to 12B UTF) │
-└───────────────┴──────────────┴──────────────────┴─────────────────────────────┘
+v1: [ Version=1 (1B) | Flags (1B) | Port (2B BE) | Device Name (up to 12B UTF-8) ]
+v2: [ Version=2 (1B) | Flags (1B) | Port (2B BE) | IPv4 (4B) | Device Name (up to 12B UTF-8) ]
 ```
 - **Flags Bitmask**:
   - `0x01` (`FLAG_LAN_READY`): Peer is listening on Wi-Fi LAN socket
@@ -225,19 +225,20 @@ For broadcasting the exact same batch of files to 5–50 devices simultaneously 
 - **Chunk MTU Size**: 1,400 bytes (safely fits within standard 1,500-byte 802.11 MTU without IP packet fragmentation)
 - **Lock Management**: Holds Android `WifiManager.MulticastLock` with power optimization.
 
-### 8.1 Wire Opcodes
+### 8.1 Wire Opcodes & Security
 - `0x01` (`OP_ANNOUNCE`): Manifest announcement with JSON payload and SHA-256 digests.
-- `0x02` (`OP_CHUNK`): Binary file payload slice with item ID, sequence index, and CRC32.
-- `0x03` (`OP_PARITY`): Forward Error Correction XOR parity packet covering the preceding 4 chunks.
+- `0x02` (`OP_CHUNK`): AES-256-GCM encrypted file payload slice with item ID, sequence index, and CRC32.
+- `0x03` (`OP_PARITY`): AES-256-GCM encrypted XOR parity packet covering the preceding 4 chunks.
 - `0x04` (`OP_ACK_REQ`): Sender synchronization barrier.
-- `0x05` (`OP_NACK`): Receiver selective repeat request for unrecoverable packets.
-- `0x06` (`OP_COMPLETE`): Stream termination and final SHA-256 seal.
+- `0x05` (`OP_NACK`): Receiver selective repeat request (backed by bounded 256-chunk sender LRU cache).
+- `0x06` (`OP_COMPLETE`): Stream termination and final SHA-256 verification.
+- `0x07` (`OP_PEER_READY`): Receiver join acknowledgment so zero-receiver broadcasts fail instead of completing silently.
 
 ### 8.2 XOR Parity Reconstruction Mechanism
 Astron bundles every 4 data chunks (`C0`, `C1`, `C2`, `C3`) with 1 parity chunk (`P = C0 ^ C1 ^ C2 ^ C3`).
 If any single chunk (e.g., `C2`) is dropped by Wi-Fi interference:
 $$\text{Recovered } C2 = C0 \oplus C1 \oplus C3 \oplus P$$
-The missing packet is mathematically reconstructed in memory with **0 ms latency and zero re-transmission overhead**.
+The missing packet is reconstructed in memory immediately without waiting for an `OP_NACK` retransmission round-trip.
 
 ---
 
@@ -253,9 +254,11 @@ To guarantee resilience against network drops, battery exhaustion, or process te
 
 ---
 
-## 10. NFC Beam Handshake & Multi-Radio Transport Negotiation
+## 10. NFC Forum Type 4 HCE & Reader Handshake
 
-For zero-tap instant pairing between physical devices held back-to-back:
+For zero-tap pairing between Android 10–16 devices held back-to-back (replaces deprecated Android Beam):
+- **Card Emulation**: `AstronNfcHceService` (`HostApduService`, AID `D2760000850101`) powered by `Type4NdefTagEngine` responds with the `NdefPairingPayload` while Receive screen is active.
+- **Reader Mode**: `NfcManager` enables `FLAG_READER_NFC_A/B/F/V` on the sender screen to read the Type 4 HCE NDEF tag and negotiate the fastest shared transport.
 - **MIME Type**: `application/vnd.com.astron.transfer`
 - **NDEF Payload Schema (`NfcPairingPayload`)**:
   ```json

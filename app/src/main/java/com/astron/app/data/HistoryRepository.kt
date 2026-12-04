@@ -48,13 +48,18 @@ class HistoryRepository(private val context: Context) {
         }
 
     suspend fun addRecord(record: TransferHistoryRecord) = mutex.withLock {
-        val list = (cachedList ?: emptyList()).toMutableList()
-        list.removeAll { it.id == record.id }
-        list.add(0, record)
-        val trimmed = list.take(100)
-        cachedList = trimmed.toMutableList()
         try {
             context.historyDataStore.edit { prefs ->
+                val current = cachedList ?: try {
+                    json.decodeFromString<List<TransferHistoryRecord>>(prefs[KEY_HISTORY_JSON] ?: "[]")
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                val list = current.toMutableList()
+                list.removeAll { it.id == record.id }
+                list.add(0, record)
+                val trimmed = list.take(100)
+                cachedList = trimmed.toMutableList()
                 prefs[KEY_HISTORY_JSON] = json.encodeToString(trimmed)
             }
         } catch (_: Throwable) {}
@@ -66,7 +71,8 @@ class HistoryRepository(private val context: Context) {
         peerName: String,
         direction: TransferDirection,
         transportType: TransportType,
-        success: Boolean
+        success: Boolean,
+        failureReason: String? = null
     ) {
         addRecord(
             TransferHistoryRecord(
@@ -78,16 +84,22 @@ class HistoryRepository(private val context: Context) {
                 timestamp = System.currentTimeMillis(),
                 durationMs = 0L,
                 status = if (success) "Completed" else "Failed",
-                transportType = transportType
+                transportType = transportType,
+                failureReason = if (success) null else failureReason
             )
         )
     }
 
     suspend fun deleteRecord(id: String) = mutex.withLock {
-        val list = (cachedList ?: emptyList()).filter { it.id != id }
-        cachedList = list.toMutableList()
         try {
             context.historyDataStore.edit { prefs ->
+                val current = cachedList ?: try {
+                    json.decodeFromString<List<TransferHistoryRecord>>(prefs[KEY_HISTORY_JSON] ?: "[]")
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                val list = current.filter { it.id != id }
+                cachedList = list.toMutableList()
                 prefs[KEY_HISTORY_JSON] = json.encodeToString(list)
             }
         } catch (_: Throwable) {}

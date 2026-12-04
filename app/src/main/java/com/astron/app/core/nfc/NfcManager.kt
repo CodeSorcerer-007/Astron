@@ -3,13 +3,16 @@ package com.astron.app.core.nfc
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.nfc.NdefMessage
 import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
+import android.nfc.tech.Ndef
 import android.os.Build
 import android.util.Log
 import com.astron.app.core.model.PeerDevice
 import com.astron.app.core.model.TransportType
+import com.astron.app.core.util.PairingUtils
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -37,6 +40,7 @@ data class NfcPairingPayload(
             "LAN", "LOCAL_WIFI" -> TransportType.LOCAL_WIFI
             else -> {
                 when {
+                    !hotspotSsid.isNullOrBlank() && hotspotSsid.startsWith("DIRECT-", ignoreCase = true) -> TransportType.WIFI_DIRECT
                     !hotspotSsid.isNullOrBlank() -> TransportType.HOTSPOT
                     transportType == "P2P" || !wifiDirectMac.isNullOrBlank() -> TransportType.WIFI_DIRECT
                     !bluetoothMac.isNullOrBlank() && hostIp.isBlank() -> TransportType.BLUETOOTH
@@ -67,7 +71,16 @@ data class NfcPairingPayload(
             MIME_TYPE,
             toJson().toByteArray(StandardCharsets.UTF_8)
         )
-        return NdefMessage(arrayOf(mimeRecord))
+        val uriFallbackRecord = NdefRecord.createUri(
+            PairingUtils.createPairingQr(
+                name = deviceName,
+                ip = hostIp,
+                port = port,
+                hotspotSsid = hotspotSsid,
+                hotspotPass = hotspotPass
+            )
+        )
+        return NdefMessage(arrayOf(mimeRecord, uriFallbackRecord))
     }
 
     companion object {
@@ -88,26 +101,51 @@ data class NfcPairingPayload(
         }
 
         fun fromNdefMessage(message: NdefMessage): NfcPairingPayload? {
-            val record = message.records?.firstOrNull {
+            val mimeRecord = message.records?.firstOrNull {
                 try {
                     it.toMimeType() == MIME_TYPE || String(it.type, StandardCharsets.UTF_8) == MIME_TYPE
                 } catch (_: Throwable) {
                     false
                 }
-            } ?: return null
-
-            return try {
-                val jsonStr = String(record.payload, StandardCharsets.UTF_8)
-                fromJson(jsonStr)
-            } catch (_: Throwable) {
-                null
             }
+            if (mimeRecord != null) {
+                val parsed = try {
+                    fromJson(String(mimeRecord.payload, StandardCharsets.UTF_8))
+                } catch (_: Throwable) {
+                    null
+                }
+                if (parsed != null) return parsed
+            }
+
+            // Fallback: check URI record containing astron://pair?...
+            message.records?.forEach { rec ->
+                try {
+                    val uri = rec.toUri()?.toString()
+                    if (uri != null && uri.startsWith("${PairingUtils.SCHEME}://")) {
+                        val peer = PairingUtils.parsePairingQr(uri)
+                        if (peer != null) {
+                            return NfcPairingPayload(
+                                deviceName = peer.name,
+                                hostIp = peer.hostAddress,
+                                port = peer.port,
+                                hotspotSsid = peer.hotspotSsid,
+                                hotspotPass = peer.hotspotPass
+                            )
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+            return null
         }
     }
 }
 
 object NfcManager {
     private const val TAG = "NfcManager"
+
+    @Volatile
+    var activeHcePayload: NfcPairingPayload? = null
+        private set
 
     fun isNfcAvailable(context: Context): Boolean {
         return try {
@@ -126,9 +164,14 @@ object NfcManager {
         }
     }
 
-    /**
-     * Extracts an NfcPairingPayload from an incoming Android NDEF intent.
-     */
+    fun isHceSupported(context: Context): Boolean {
+        return try {
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun parseIntent(intent: Intent?): NfcPairingPayload? {
         if (intent == null || intent.action != NfcAdapter.ACTION_NDEF_DISCOVERED) {
             return null
@@ -151,37 +194,68 @@ object NfcManager {
     }
 
     /**
-     * Configures the activity to push an NDEF pairing message when tapped against another device.
+     * Publishes the active receiver pairing payload for NFC Forum Type 4 Tag Host Card Emulation.
      */
     fun setupNdefPush(activity: Activity, payload: NfcPairingPayload) {
-        try {
-            val adapter = NfcAdapter.getDefaultAdapter(activity) ?: return
-            val method = adapter.javaClass.getMethod(
-                "setNdefPushMessage",
-                NdefMessage::class.java,
-                Activity::class.java,
-                Array<Activity>::class.java
-            )
-            method.invoke(adapter, payload.toNdefMessage(), activity, emptyArray<Activity>())
-            Log.d(TAG, "NFC NDEF push payload configured for: ${payload.deviceName}")
-        } catch (t: Throwable) {
-            Log.w(TAG, "Failed setting up NFC push: ${t.message}")
+        activeHcePayload = payload
+        if (isNfcEnabled(activity) && isHceSupported(activity)) {
+            Log.d(TAG, "NFC HCE Type-4 Tag active for receiver: ${payload.deviceName}")
+        } else {
+            Log.d(TAG, "NFC HCE staged (adapter disabled or unavailable on device)")
         }
     }
 
     /**
-     * Clears any active NDEF push message.
+     * Clears the active HCE pairing payload when leaving receiver screen.
      */
     fun clearNdefPush(activity: Activity) {
+        activeHcePayload = null
+    }
+
+    /**
+     * Enables NFC Reader Mode on sender screens to automatically read an Astron receiver's
+     * HCE Type-4 Tag or NDEF sticker when phones touch back-to-back.
+     */
+    fun enableReaderMode(activity: Activity, onPayloadRead: (NfcPairingPayload) -> Unit) {
+        val adapter = try { NfcAdapter.getDefaultAdapter(activity) } catch (_: Throwable) { null } ?: return
+        if (!adapter.isEnabled) return
+
+        val flags = NfcAdapter.FLAG_READER_NFC_A or
+                NfcAdapter.FLAG_READER_NFC_B or
+                NfcAdapter.FLAG_READER_NFC_F or
+                NfcAdapter.FLAG_READER_NFC_V
+
         try {
-            val adapter = NfcAdapter.getDefaultAdapter(activity) ?: return
-            val method = adapter.javaClass.getMethod(
-                "setNdefPushMessage",
-                NdefMessage::class.java,
-                Activity::class.java,
-                Array<Activity>::class.java
+            adapter.enableReaderMode(
+                activity,
+                { tag ->
+                    try {
+                        val ndef = Ndef.get(tag) ?: return@enableReaderMode
+                        ndef.connect()
+                        val msg = ndef.ndefMessage ?: ndef.cachedNdefMessage
+                        try { ndef.close() } catch (_: Exception) {}
+                        if (msg != null) {
+                            val parsed = NfcPairingPayload.fromNdefMessage(msg)
+                            if (parsed != null) {
+                                activity.runOnUiThread { onPayloadRead(parsed) }
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "NFC tag read error: ${t.message}")
+                    }
+                },
+                flags,
+                null
             )
-            method.invoke(adapter, null, activity, emptyArray<Activity>())
+            Log.d(TAG, "NFC Reader Mode enabled for tap-to-pair")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed enabling NFC Reader Mode: ${t.message}")
+        }
+    }
+
+    fun disableReaderMode(activity: Activity) {
+        try {
+            NfcAdapter.getDefaultAdapter(activity)?.disableReaderMode(activity)
         } catch (_: Throwable) {}
     }
 

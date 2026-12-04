@@ -1,5 +1,6 @@
 package com.astron.app.service
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -42,8 +43,13 @@ class AstronReceiveTileService : TileService() {
             )
             startActivityAndCollapse(pendingIntent)
         } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
+            legacyStartActivityAndCollapse(intent)
         }
+    }
+
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun legacyStartActivityAndCollapse(intent: Intent) {
+        startActivityAndCollapse(intent)
     }
 }

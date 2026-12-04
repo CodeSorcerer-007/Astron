@@ -34,7 +34,8 @@ data class BleBeaconPayload(
     val flags: Int,
     val port: Int,
     val deviceName: String,
-    val deviceId: String
+    val deviceId: String,
+    val ipv4Address: String? = null
 )
 
 @Singleton
@@ -51,13 +52,24 @@ class BleBeaconManager @Inject constructor(
         const val FLAG_RELAY_ACTIVE = 0x04
 
         fun serializePayload(payload: BleBeaconPayload): ByteArray {
+            val ipv4Bytes = payload.ipv4Address?.let(::parseIpv4Bytes)
             val nameBytes = payload.deviceName.toByteArray(Charsets.UTF_8).take(12).toByteArray()
-            val buffer = ByteBuffer.allocate(4 + nameBytes.size)
-            buffer.put(payload.version.toByte())
-            buffer.put(payload.flags.toByte())
-            buffer.putShort(payload.port.toShort())
-            buffer.put(nameBytes)
-            return buffer.array()
+            return if (payload.version >= 2 && ipv4Bytes != null) {
+                val buffer = ByteBuffer.allocate(8 + nameBytes.size)
+                buffer.put(payload.version.toByte())
+                buffer.put(payload.flags.toByte())
+                buffer.putShort(payload.port.toShort())
+                buffer.put(ipv4Bytes)
+                buffer.put(nameBytes)
+                buffer.array()
+            } else {
+                val buffer = ByteBuffer.allocate(4 + nameBytes.size)
+                buffer.put(payload.version.toByte())
+                buffer.put(payload.flags.toByte())
+                buffer.putShort(payload.port.toShort())
+                buffer.put(nameBytes)
+                buffer.array()
+            }
         }
 
         fun parsePayload(data: ByteArray, deviceId: String): BleBeaconPayload? {
@@ -66,6 +78,14 @@ class BleBeaconManager @Inject constructor(
             val version = buffer.get().toInt() and 0xFF
             val flags = buffer.get().toInt() and 0xFF
             val port = buffer.short.toInt() and 0xFFFF
+            var ipv4: String? = null
+            if (version >= 2 && buffer.remaining() >= 4) {
+                val ipBytes = ByteArray(4)
+                buffer.get(ipBytes)
+                if (ipBytes.any { it.toInt() != 0 }) {
+                    ipv4 = ipBytes.joinToString(".") { (it.toInt() and 0xFF).toString() }
+                }
+            }
             val nameBytes = ByteArray(buffer.remaining())
             buffer.get(nameBytes)
             val name = String(nameBytes, Charsets.UTF_8)
@@ -74,8 +94,19 @@ class BleBeaconManager @Inject constructor(
                 flags = flags,
                 port = if (port == 0) 52737 else port,
                 deviceName = name.ifBlank { "Astron Peer" },
-                deviceId = deviceId
+                deviceId = deviceId,
+                ipv4Address = ipv4
             )
+        }
+
+        private fun parseIpv4Bytes(ip: String): ByteArray? {
+            val parts = ip.split(".")
+            if (parts.size != 4) return null
+            val octets = parts.mapNotNull { part ->
+                val v = part.toIntOrNull() ?: return@mapNotNull null
+                if (v in 0..255) v.toByte() else null
+            }
+            return if (octets.size == 4) octets.toByteArray() else null
         }
 
         fun estimateRssiSignal(rssi: Int): Int {
@@ -145,6 +176,7 @@ class BleBeaconManager @Inject constructor(
         deviceName: String,
         flags: Int = FLAG_LAN_READY,
         port: Int = 52737,
+        ipv4Address: String? = null,
         onStarted: () -> Unit = {},
         onFailed: (Int) -> Unit = {}
     ) {
@@ -166,11 +198,12 @@ class BleBeaconManager @Inject constructor(
                 .build()
 
             val payload = BleBeaconPayload(
-                version = 1,
+                version = if (ipv4Address != null) 2 else 1,
                 flags = flags,
                 port = port,
                 deviceName = deviceName.take(12),
-                deviceId = UUID.randomUUID().toString().take(8)
+                deviceId = UUID.randomUUID().toString().take(8),
+                ipv4Address = ipv4Address
             )
 
             val advertiseData = AdvertiseData.Builder()
@@ -205,9 +238,12 @@ class BleBeaconManager @Inject constructor(
 
     fun stopBeacon() {
         try {
-            advertiseCallback?.let {
-                advertiser?.stopAdvertising(it)
+            if (checkAdvertisePermissions()) {
+                advertiseCallback?.let {
+                    advertiser?.stopAdvertising(it)
+                }
             }
+        } catch (_: SecurityException) {
         } catch (_: Throwable) {}
         advertiseCallback = null
         advertiser = null
@@ -244,14 +280,19 @@ class BleBeaconManager @Inject constructor(
                     val address = result.device?.address ?: return
                     val payload = parsePayload(rawData, address) ?: return
 
+                    val resolvedHost = payload.ipv4Address ?: address
                     val signalPercent = estimateRssiSignal(result.rssi)
                     val peer = PeerDevice(
                         id = "ble-$address",
                         name = payload.deviceName,
-                        hostAddress = address,
+                        hostAddress = resolvedHost,
                         port = payload.port,
                         transportType = TransportType.BLE_BEACON,
-                        model = "BLE Beacon (${result.rssi} dBm)",
+                        model = if (payload.ipv4Address != null) {
+                            "BLE + Wi-Fi Upgrade (${result.rssi} dBm)"
+                        } else {
+                            "BLE Proximity (${result.rssi} dBm)"
+                        },
                         signalStrength = signalPercent,
                         lastSeen = System.currentTimeMillis()
                     )
@@ -276,9 +317,12 @@ class BleBeaconManager @Inject constructor(
 
     fun stopScanning() {
         try {
-            scanCallback?.let {
-                scanner?.stopScan(it)
+            if (checkScanPermissions()) {
+                scanCallback?.let {
+                    scanner?.stopScan(it)
+                }
             }
+        } catch (_: SecurityException) {
         } catch (_: Throwable) {}
         scanCallback = null
         scanner = null

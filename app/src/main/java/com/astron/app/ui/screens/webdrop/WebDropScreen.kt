@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
@@ -58,12 +60,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.astron.app.core.model.TransferItem
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
-import com.astron.app.ui.theme.CosmicCyan
-import com.astron.app.ui.theme.EmeraldVerified
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.SurfaceSubtle
 import com.astron.app.ui.theme.TextPrimary
 import com.astron.app.ui.theme.TextSecondary
+import com.astron.app.ui.theme.VerifiedAccent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,12 +111,35 @@ fun WebDropScreen(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
                 )
+            },
+            bottomBar = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.stopServer()
+                            onNavigateBack()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SurfaceLight, contentColor = TextPrimary),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderLight)
+                    ) {
+                        Text("Close Web Drop", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         ) { padding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -174,7 +199,7 @@ fun WebDropScreen(
 
                     Text(
                         text = "Scan with Camera",
-                        color = CosmicCyan,
+                        color = CosmicAccent,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -195,7 +220,7 @@ fun WebDropScreen(
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
                     .background(SurfaceLight)
-                    .border(1.dp, CosmicCyan.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .border(1.dp, CosmicAccent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
                     .clickable {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("WebDrop URL", serverUrl))
@@ -207,7 +232,7 @@ fun WebDropScreen(
                 Icon(
                     imageVector = Icons.Default.Wifi,
                     contentDescription = "Wi-Fi local address",
-                    tint = CosmicCyan,
+                    tint = CosmicAccent,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -224,7 +249,7 @@ fun WebDropScreen(
                 Icon(
                     imageVector = Icons.Default.ContentCopy,
                     contentDescription = "Copy URL",
-                    tint = CosmicCyan,
+                    tint = CosmicAccent,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -233,23 +258,44 @@ fun WebDropScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier
+                        .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(SurfaceSubtle)
                         .border(1.dp, BorderLight, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .clickable {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("WebDrop Token", sessionPin))
+                            Toast.makeText(context, "Access token copied to clipboard", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "Session PIN: ",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                    Text(
-                        text = sessionPin,
-                        color = CosmicCyan,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Access Token: ",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = sessionPin,
+                            color = CosmicAccent,
+                            fontSize = 12.sp,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = "Copy access token",
+                        tint = CosmicAccent,
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
@@ -267,13 +313,11 @@ fun WebDropScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(receivedFiles) { file ->
+                    receivedFiles.forEach { file ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -291,7 +335,7 @@ fun WebDropScreen(
                                 Icon(
                                     imageVector = Icons.Default.FileDownload,
                                     contentDescription = "Downloaded file",
-                                    tint = EmeraldVerified,
+                                    tint = VerifiedAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -308,31 +352,13 @@ fun WebDropScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Saved",
-                                color = EmeraldVerified,
+                                color = VerifiedAccent,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
-            }
-
-            // Bottom Stop Server button
-            Button(
-                onClick = {
-                    viewModel.stopServer()
-                    onNavigateBack()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SurfaceLight, contentColor = TextPrimary),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderLight)
-            ) {
-                Text("Close Web Drop", fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(modifier = Modifier.height(16.dp))

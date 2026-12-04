@@ -1,26 +1,69 @@
 package com.astron.app.transport.lightdrop
 
 import android.graphics.Bitmap
+import com.astron.app.core.security.CryptoManager
 import com.astron.app.core.util.QrCodeGenerator
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.CRC32
 
 internal object Base64Compat {
-    fun encodeToString(bytes: ByteArray): String {
-        return try {
-            java.util.Base64.getEncoder().encodeToString(bytes)
-        } catch (_: Throwable) {
-            android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        }
+    private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    private val DECODE_TABLE = IntArray(256) { -1 }.apply {
+        for (i in ALPHABET.indices) this[ALPHABET[i].code] = i
     }
 
-    fun decode(str: String): ByteArray {
-        return try {
-            java.util.Base64.getDecoder().decode(str)
-        } catch (_: Throwable) {
-            android.util.Base64.decode(str, android.util.Base64.NO_WRAP)
+    /** Pure-Kotlin RFC 4648 Base64 encoder safe on Android API 24+ and JVM unit tests. */
+    fun encodeToString(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        val out = StringBuilder(((bytes.size + 2) / 3) * 4)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i++].toInt() and 0xFF
+            val hasB1 = i < bytes.size
+            val b1 = if (hasB1) bytes[i++].toInt() and 0xFF else 0
+            val hasB2 = i < bytes.size
+            val b2 = if (hasB2) bytes[i++].toInt() and 0xFF else 0
+
+            val triple = (b0 shl 16) or (b1 shl 8) or b2
+            out.append(ALPHABET[(triple ushr 18) and 0x3F])
+            out.append(ALPHABET[(triple ushr 12) and 0x3F])
+            out.append(if (hasB1) ALPHABET[(triple ushr 6) and 0x3F] else '=')
+            out.append(if (hasB2) ALPHABET[triple and 0x3F] else '=')
         }
+        return out.toString()
+    }
+
+    /** Pure-Kotlin RFC 4648 Base64 decoder safe on Android API 24+ and JVM unit tests. */
+    fun decode(str: String): ByteArray {
+        val clean = str.filterNot { it.isWhitespace() }
+        if (clean.isEmpty()) return ByteArray(0)
+        require(clean.length % 4 == 0) { "Invalid Base64 length: ${clean.length}" }
+        val padding = clean.takeLast(2).count { it == '=' }
+        val out = ByteArray((clean.length / 4) * 3 - padding)
+        var outIdx = 0
+        var i = 0
+        while (i < clean.length) {
+            val c0 = decodeChar(clean[i++])
+            val c1 = decodeChar(clean[i++])
+            val c2Char = clean[i++]
+            val c3Char = clean[i++]
+            val c2 = if (c2Char == '=') 0 else decodeChar(c2Char)
+            val c3 = if (c3Char == '=') 0 else decodeChar(c3Char)
+            val triple = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
+            out[outIdx++] = (triple ushr 16).toByte()
+            if (c2Char != '=' && outIdx < out.size) out[outIdx++] = (triple ushr 8).toByte()
+            if (c3Char != '=' && outIdx < out.size) out[outIdx++] = triple.toByte()
+        }
+        return out
+    }
+
+    private fun decodeChar(ch: Char): Int {
+        val code = ch.code
+        val value = if (code < 256) DECODE_TABLE[code] else -1
+        require(value >= 0) { "Invalid Base64 character: $ch" }
+        return value
     }
 }
 
@@ -36,7 +79,8 @@ data class OpticalFrame(
     val totalFrames: Int,
     val payload: ByteArray,
     val checksumCrc32: Long,
-    val fileName: String? = null
+    val fileName: String? = null,
+    val fileSha256: String? = null
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -73,6 +117,7 @@ class LightDropManager {
         val chunkSize = density.chunkSize
         val fileSize = file.length()
         val totalFrames = ((fileSize + chunkSize - 1) / chunkSize).toInt().coerceAtLeast(1)
+        val fileSha = file.inputStream().use { CryptoManager.computeSha256(it) }
         val frames = mutableListOf<OpticalFrame>()
 
         file.inputStream().buffered().use { stream ->
@@ -85,13 +130,15 @@ class LightDropManager {
                 frames.add(
                     OpticalFrame(
                         sessionId = sessionId,
-                        frameIndex = frameIndex++,
+                        frameIndex = frameIndex,
                         totalFrames = totalFrames,
                         payload = chunk,
                         checksumCrc32 = crc.value,
-                        fileName = fileName
+                        fileName = fileName,
+                        fileSha256 = if (frameIndex == 0) fileSha else null
                     )
                 )
+                frameIndex++
             }
         }
         if (frames.isEmpty()) {
@@ -102,7 +149,8 @@ class LightDropManager {
                     totalFrames = 1,
                     payload = ByteArray(0),
                     checksumCrc32 = 0L,
-                    fileName = fileName
+                    fileName = fileName,
+                    fileSha256 = fileSha
                 )
             )
         }
@@ -117,6 +165,7 @@ class LightDropManager {
     ): List<OpticalFrame> {
         val chunkSize = density.chunkSize
         val totalFrames = ((bytes.size + chunkSize - 1) / chunkSize).coerceAtLeast(1)
+        val dataSha = CryptoManager.computeSha256(ByteArrayInputStream(bytes))
         val frames = mutableListOf<OpticalFrame>()
 
         for (i in 0 until totalFrames) {
@@ -134,7 +183,8 @@ class LightDropManager {
                     totalFrames = totalFrames,
                     payload = chunkPayload,
                     checksumCrc32 = crc.value,
-                    fileName = fileName
+                    fileName = fileName,
+                    fileSha256 = if (i == 0) dataSha else null
                 )
             )
         }
@@ -143,16 +193,18 @@ class LightDropManager {
 
     /**
      * Formats an OpticalFrame into a compact visual transmission string.
-     * Format: ASTL:version:sessionId:frameIdx:totalFrames:crc32:base64Payload[:encodedFileName]
+     * Format: ASTL:version:sessionId:frameIdx:totalFrames:crc32:base64Payload[:encodedFileName[:fileSha256]]
      */
     fun serializeFrame(frame: OpticalFrame): String {
         val b64 = Base64Compat.encodeToString(frame.payload)
         val base = "ASTL:$PROTOCOL_VERSION:${frame.sessionId}:${frame.frameIndex}:${frame.totalFrames}:${frame.checksumCrc32}:$b64"
-        return if (!frame.fileName.isNullOrBlank()) {
-            val encName = try { java.net.URLEncoder.encode(frame.fileName, "UTF-8") } catch (_: Throwable) { frame.fileName }
-            "$base:$encName"
-        } else {
-            base
+        val encName = if (!frame.fileName.isNullOrBlank()) {
+            try { java.net.URLEncoder.encode(frame.fileName, "UTF-8") } catch (_: Throwable) { frame.fileName }
+        } else ""
+        return when {
+            !frame.fileSha256.isNullOrBlank() -> "$base:$encName:${frame.fileSha256}"
+            encName.isNotEmpty() -> "$base:$encName"
+            else -> base
         }
     }
 
@@ -184,6 +236,7 @@ class LightDropManager {
             val fileName = if (parts.size >= 8 && parts[7].isNotBlank()) {
                 try { java.net.URLDecoder.decode(parts[7], "UTF-8") } catch (_: Throwable) { parts[7] }
             } else null
+            val fileSha256 = if (parts.size >= 9 && parts[8].isNotBlank()) parts[8] else null
 
             val payload = Base64Compat.decode(b64Payload)
 
@@ -194,7 +247,7 @@ class LightDropManager {
                 return null
             }
 
-            return OpticalFrame(sessionId, frameIndex, totalFrames, payload, expectedCrc, fileName)
+            return OpticalFrame(sessionId, frameIndex, totalFrames, payload, expectedCrc, fileName, fileSha256)
         } catch (_: Exception) {
             return null
         }
@@ -208,14 +261,25 @@ class LightDropManager {
         private val collectedFrames = mutableMapOf<Int, ByteArray>()
         var detectedFileName: String? = null
             private set
+        var expectedSha256: String? = null
+            private set
 
         fun addFrame(frame: OpticalFrame): Boolean {
             if (frame.sessionId != sessionId) return false
             if (!frame.fileName.isNullOrBlank() && detectedFileName == null) {
                 detectedFileName = frame.fileName
             }
+            if (!frame.fileSha256.isNullOrBlank() && expectedSha256 == null) {
+                expectedSha256 = frame.fileSha256
+            }
             collectedFrames[frame.frameIndex] = frame.payload
             return isComplete()
+        }
+
+        fun verifyReconstructedSha256(bytes: ByteArray): Boolean {
+            val expected = expectedSha256 ?: return false
+            val actual = CryptoManager.computeSha256(ByteArrayInputStream(bytes))
+            return CryptoManager.constantTimeEquals(actual.lowercase(), expected.lowercase())
         }
 
         fun isComplete(): Boolean = collectedFrames.size == totalFrames

@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
@@ -187,8 +188,9 @@ class WebDropServer(
                 }
             }
 
+            val requestOrigin = headers["origin"]
             if (method == "OPTIONS") {
-                send204NoContent(outStream)
+                send204NoContent(outStream, requestOrigin)
                 return
             }
 
@@ -207,49 +209,49 @@ class WebDropServer(
                     cookieToken.isNotBlank() -> cookieToken
                     else -> ""
                 }
-                if (providedToken != sessionToken) {
-                    send403(outStream, "Invalid or missing session token")
+                if (!CryptoManager.constantTimeEquals(providedToken, sessionToken)) {
+                    send403(outStream, "Invalid or missing session token", requestOrigin)
                     return
                 }
             }
 
             if (method == "GET") {
                 when {
-                    path == "/" -> serveWebClientHtml(outStream)
-                    path == "/logo.png" || path == "/favicon.ico" -> serveLogo(outStream)
+                    path == "/" -> serveWebClientHtml(outStream, requestOrigin)
+                    path == "/logo.png" || path == "/favicon.ico" -> serveLogo(outStream, requestOrigin)
                     path == "/api/status" -> {
                         val safeDevice = htmlEscape(deviceName)
                         val json = "{\"deviceName\":\"$safeDevice\",\"filesCount\":${sharedFiles.size}}"
-                        send200Json(outStream, json)
+                        send200Json(outStream, json, requestOrigin)
                     }
                     path.startsWith("/download/") -> {
                         val fileId = path.removePrefix("/download/")
                         val item = sharedFiles.find { it.id == fileId }
                         if (item != null) {
                             try { client.soTimeout = 60_000 } catch (_: Exception) {}
-                            serveFileDownload(item, outStream)
+                            serveFileDownload(item, outStream, requestOrigin)
                         } else {
-                            send404(outStream)
+                            send404(outStream, requestOrigin)
                         }
                     }
-                    else -> send404(outStream)
+                    else -> send404(outStream, requestOrigin)
                 }
             } else if (method == "POST" && (path == "/upload" || path == "/api/upload")) {
                 try { client.soTimeout = 60_000 } catch (_: Exception) {}
                 val contentLength = headers["content-length"]?.toLongOrNull() ?: 0L
                 if (contentLength <= 0L) {
-                    send400(outStream, "Missing or invalid Content-Length header")
+                    send400(outStream, "Missing or invalid Content-Length header", requestOrigin)
                     return
                 }
                 if (contentLength > MAX_UPLOAD_BYTES) {
-                    send413(outStream, "File exceeds 10 GB limit")
+                    send413(outStream, "File exceeds 10 GB limit", requestOrigin)
                     return
                 }
 
                 val isEncrypted = headers["x-encrypted"]?.lowercase() == "aes-256-gcm"
                 val rawFileName = headers["x-filename"] ?: "upload_${System.currentTimeMillis()}"
                 if (rawFileName.length > 500) {
-                    send400(outStream, "Filename too long")
+                    send400(outStream, "Filename too long", requestOrigin)
                     return
                 }
                 val fileName = CryptoManager.sanitizeFilename(
@@ -261,11 +263,11 @@ class WebDropServer(
 
                 if (isEncrypted) {
                     if (contentLength > 50 * 1024 * 1024L) {
-                        send413(outStream, "Encrypted upload exceeds browser memory safe limit of 50 MB")
+                        send413(outStream, "Encrypted upload exceeds browser memory safe limit of 50 MB", requestOrigin)
                         return
                     }
                     if (contentLength < 28L) { // 12-byte IV + 16-byte GCM tag minimum
-                        send400(outStream, "Payload too small for encrypted stream")
+                        send400(outStream, "Payload too small for encrypted stream", requestOrigin)
                         return
                     }
                     val tempEncFile = File.createTempFile("wb_enc_", ".tmp", targetFile.parentFile)
@@ -282,7 +284,7 @@ class WebDropServer(
                                 bytesRemaining -= read
                             }
                             if (bytesRemaining > 0) {
-                                send400(outStream, "Premature end of upload stream")
+                                send400(outStream, "Premature end of upload stream", requestOrigin)
                                 return
                             }
                         }
@@ -298,7 +300,7 @@ class WebDropServer(
                                 ivRead += r
                             }
                             if (ivRead < 12) {
-                                send400(outStream, "Failed reading IV")
+                                send400(outStream, "Failed reading IV", requestOrigin)
                                 return
                             }
 
@@ -332,7 +334,7 @@ class WebDropServer(
                         }
                     } catch (t: Throwable) {
                         tempDecFile.delete()
-                        send400(outStream, "Failed to decrypt upload payload: invalid key or corrupted stream")
+                        send400(outStream, "Failed to decrypt upload payload: invalid key or corrupted stream", requestOrigin)
                         return
                     } finally {
                         tempEncFile.delete()
@@ -353,9 +355,9 @@ class WebDropServer(
                 }
 
                 onFileUploaded(targetFile)
-                send200Json(outStream, "{\"status\":\"ok\",\"file\":\"${targetFile.name}\"}")
+                send200Json(outStream, "{\"status\":\"ok\",\"file\":\"${targetFile.name}\"}", requestOrigin)
             } else {
-                send404(outStream)
+                send404(outStream, requestOrigin)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error handling WebDrop HTTP request", e)
@@ -364,13 +366,36 @@ class WebDropServer(
         }
     }
 
-    private fun corsHeaders(): String =
-        "Access-Control-Allow-Origin: *\r\n" +
-        "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
-        "Access-Control-Allow-Headers: X-Filename, Content-Type, Content-Length, X-Session-Token, X-Encrypted\r\n"
+    private fun isAllowedOrigin(origin: String?): Boolean {
+        if (origin.isNullOrBlank()) return false
+        return try {
+            val uri = java.net.URI(origin)
+            val host = uri.host ?: return false
+            val scheme = uri.scheme?.lowercase() ?: return false
+            if (scheme != "http" && scheme != "https") return false
+            val localIp = NetworkUtils.getLocalIpAddress()
+            host == "127.0.0.1" || host == "localhost" || (localIp != null && host == localIp)
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
+    private fun corsHeaders(origin: String? = null): String {
+        val securityHeaders = "Vary: Origin\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
+            "X-Frame-Options: SAMEORIGIN\r\n" +
+            "Cache-Control: no-store\r\n"
+        return if (isAllowedOrigin(origin)) {
+            "Access-Control-Allow-Origin: $origin\r\n" +
+            "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
+            "Access-Control-Allow-Headers: X-Filename, Content-Type, Content-Length, X-Session-Token, X-Encrypted\r\n" +
+            securityHeaders
+        } else {
+            securityHeaders
+        }
+    }
 
-    private fun serveWebClientHtml(out: OutputStream) {
+    private fun serveWebClientHtml(out: OutputStream, origin: String? = null) {
         val safeDeviceName = htmlEscape(deviceName)
         val fileCards = sharedFiles.joinToString("\n") { file ->
             val safeFileName = htmlEscape(file.name)
@@ -701,7 +726,7 @@ class WebDropServer(
 
         val bytes = html.toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 200 OK\r\n" +
-                corsHeaders() +
+                corsHeaders(origin) +
                 "Content-Type: text/html; charset=UTF-8\r\n" +
                 "Content-Length: ${bytes.size}\r\n" +
                 "Connection: close\r\n\r\n"
@@ -710,18 +735,18 @@ class WebDropServer(
         out.flush()
     }
 
-    private fun serveFileDownload(item: TransferItem, out: OutputStream) {
+    private fun serveFileDownload(item: TransferItem, out: OutputStream, origin: String? = null) {
         try {
             val uri = Uri.parse(item.uriString)
             val stream = try {
                 storageManager.openInputStreamAtOffset(uri, 0L)
             } catch (t: Throwable) {
-                send404(out)
+                send404(out, origin)
                 return
             }
             val safeName = item.name.replace("\"", "_").replace("\r", "").replace("\n", "")
             val header = "HTTP/1.1 200 OK\r\n" +
-                    corsHeaders() +
+                    corsHeaders(origin) +
                     "Content-Type: ${item.mimeType}\r\n" +
                     "Content-Length: ${item.size}\r\n" +
                     "Content-Disposition: attachment; filename=\"$safeName\"\r\n" +
@@ -741,10 +766,10 @@ class WebDropServer(
         }
     }
 
-    private fun send400(out: OutputStream, message: String) {
+    private fun send400(out: OutputStream, message: String, origin: String? = null) {
         val body = "400 Bad Request: $message"
         val header = "HTTP/1.1 400 Bad Request\r\n" +
-                corsHeaders() +
+                corsHeaders(origin) +
                 "Content-Type: text/plain; charset=UTF-8\r\n" +
                 "Content-Length: ${body.length}\r\n" +
                 "Connection: close\r\n\r\n"
@@ -752,7 +777,7 @@ class WebDropServer(
         out.flush()
     }
 
-    private fun send403(out: OutputStream, message: String) {
+    private fun send403(out: OutputStream, message: String, origin: String? = null) {
         val safeDevice = htmlEscape(deviceName)
         val htmlBody = """
             <!DOCTYPE html>
@@ -798,7 +823,7 @@ class WebDropServer(
         """.trimIndent()
         val bytes = htmlBody.toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 403 Forbidden\r\n" +
-                corsHeaders() +
+                corsHeaders(origin) +
                 "Content-Type: text/html; charset=UTF-8\r\n" +
                 "Content-Length: ${bytes.size}\r\n" +
                 "Connection: close\r\n\r\n"
@@ -807,19 +832,19 @@ class WebDropServer(
         out.flush()
     }
 
-    private fun send204NoContent(out: OutputStream) {
+    private fun send204NoContent(out: OutputStream, origin: String? = null) {
         val header = "HTTP/1.1 204 No Content\r\n" +
-                corsHeaders() +
+                corsHeaders(origin) +
                 "Content-Length: 0\r\n" +
                 "Connection: close\r\n\r\n"
         out.write(header.toByteArray(Charsets.UTF_8))
         out.flush()
     }
 
-    private fun send413(out: OutputStream, message: String) {
+    private fun send413(out: OutputStream, message: String, origin: String? = null) {
         val body = "413 Payload Too Large: $message"
         val header = "HTTP/1.1 413 Payload Too Large\r\n" +
-                corsHeaders() +
+                corsHeaders(origin) +
                 "Content-Type: text/plain; charset=UTF-8\r\n" +
                 "Content-Length: ${body.length}\r\n" +
                 "Connection: close\r\n\r\n"
@@ -827,20 +852,20 @@ class WebDropServer(
         out.flush()
     }
 
-    private fun send404(out: OutputStream) {
+    private fun send404(out: OutputStream, origin: String? = null) {
         val body = "404 Not Found"
         val header = "HTTP/1.1 404 Not Found\r\n" +
-                corsHeaders() +
+                corsHeaders(origin) +
                 "Content-Length: ${body.length}\r\n" +
                 "Connection: close\r\n\r\n"
         out.write((header + body).toByteArray(Charsets.UTF_8))
         out.flush()
     }
 
-    private fun send200Json(out: OutputStream, json: String) {
+    private fun send200Json(out: OutputStream, json: String, origin: String? = null) {
         val bytes = json.toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 200 OK\r\n" +
-                corsHeaders() +
+                corsHeaders(origin) +
                 "Content-Type: application/json\r\n" +
                 "Content-Length: ${bytes.size}\r\n" +
                 "Connection: close\r\n\r\n"
@@ -849,13 +874,28 @@ class WebDropServer(
         out.flush()
     }
 
-    private fun serveLogo(out: OutputStream) {
+    private fun serveLogo(out: OutputStream, origin: String? = null) {
         try {
-            val inputStream = context.resources.openRawResource(com.astron.app.R.drawable.astron_logo)
-            val bytes = inputStream.readBytes()
-            inputStream.close()
+            val bytes = runCatching {
+                val tv = android.util.TypedValue()
+                context.resources.getValue(com.astron.app.R.drawable.astron_logo, tv, true)
+                val path = tv.string?.toString()
+                if (!path.isNullOrBlank()) {
+                    context.assets.openNonAssetFd(tv.assetCookie, path).createInputStream().use { it.readBytes() }
+                } else {
+                    null
+                }
+            }.getOrNull() ?: ByteArrayOutputStream().use { baos ->
+                val bmp = android.graphics.BitmapFactory.decodeResource(
+                    context.resources,
+                    com.astron.app.R.drawable.astron_logo
+                ) ?: throw IllegalStateException("Logo bitmap unavailable")
+                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, baos)
+                bmp.recycle()
+                baos.toByteArray()
+            }
             val header = "HTTP/1.1 200 OK\r\n" +
-                    corsHeaders() +
+                    corsHeaders(origin) +
                     "Content-Type: image/png\r\n" +
                     "Content-Length: ${bytes.size}\r\n" +
                     "Cache-Control: public, max-age=86400\r\n" +
@@ -864,7 +904,7 @@ class WebDropServer(
             out.write(bytes)
             out.flush()
         } catch (_: Throwable) {
-            send404(out)
+            send404(out, origin)
         }
     }
 }

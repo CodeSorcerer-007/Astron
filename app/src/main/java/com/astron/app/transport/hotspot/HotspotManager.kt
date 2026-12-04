@@ -8,12 +8,15 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
-import androidx.annotation.RequiresApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.Closeable
+import java.net.Inet4Address
+import java.net.NetworkInterface
 
 data class HotspotConfig(
     val ssid: String,
@@ -54,6 +57,41 @@ class HotspotManager(private val context: Context) : Closeable {
     private val _connectionStatus = MutableStateFlow<String?>(null)
     val connectionStatus: StateFlow<String?> = _connectionStatus.asStateFlow()
 
+    fun isStaApConcurrencySupported(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                wifiManager?.isStaApConcurrencySupported ?: false
+            } catch (_: Throwable) {
+                false
+            }
+        } else {
+            false
+        }
+    }
+
+    private fun detectActiveHotspotIp(): String {
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            val candidate = interfaces
+                .filter { nif ->
+                    nif.isUp && !nif.isLoopback && (
+                        nif.name.startsWith("ap", ignoreCase = true) ||
+                            nif.name.startsWith("swlan", ignoreCase = true) ||
+                            nif.name.startsWith("wlan1", ignoreCase = true) ||
+                            nif.name.startsWith("p2p", ignoreCase = true)
+                        )
+                }
+                .flatMap { it.inetAddresses.toList() }
+                .filterIsInstance<Inet4Address>()
+                .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+            if (candidate != null) {
+                return candidate.hostAddress ?: DEFAULT_HOTSPOT_IP
+            }
+        } catch (_: Throwable) {
+        }
+        return DEFAULT_HOTSPOT_IP
+    }
+
     /**
      * Starts a Local-Only Wi-Fi Hotspot on Android 8.0+ (Oreo, API 26+).
      * This provides direct peer-to-peer Wi-Fi capability when no external Wi-Fi router is present.
@@ -74,15 +112,22 @@ class HotspotManager(private val context: Context) : Closeable {
                         override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
                             super.onStarted(res)
                             reservation = res
-                            val config = res.wifiConfiguration
                             val ssid: String
                             val pass: String
 
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                 val softApConfig = res.softApConfiguration
-                                ssid = softApConfig.ssid ?: "Astron-Hotspot"
+                                ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    softApConfig.wifiSsid?.bytes?.decodeToString()
+                                        ?: "Astron-Hotspot"
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    softApConfig.ssid ?: "Astron-Hotspot"
+                                }
                                 pass = softApConfig.passphrase ?: "astron2026"
                             } else {
+                                @Suppress("DEPRECATION")
+                                val config = res.wifiConfiguration
                                 @Suppress("DEPRECATION")
                                 ssid = config?.SSID ?: "Astron-Hotspot"
                                 @Suppress("DEPRECATION")
@@ -91,16 +136,17 @@ class HotspotManager(private val context: Context) : Closeable {
 
                             val cleanSsid = ssid.removeSurrounding("\"")
                             val cleanPass = pass.removeSurrounding("\"")
+                            val hotspotIp = detectActiveHotspotIp()
 
                             val activeConfig = HotspotConfig(
                                 ssid = cleanSsid,
                                 passphrase = cleanPass,
-                                ipAddress = DEFAULT_HOTSPOT_IP,
+                                ipAddress = hotspotIp,
                                 isActive = true
                             )
                             _hotspotConfig.value = activeConfig
                             _isHotspotRunning.value = true
-                            Log.d(TAG, "Local-Only Hotspot started: $cleanSsid")
+                            Log.d(TAG, "Local-Only Hotspot started: $cleanSsid @ $hotspotIp")
                             onStarted(activeConfig)
                         }
 
@@ -116,13 +162,26 @@ class HotspotManager(private val context: Context) : Closeable {
                             super.onFailed(reason)
                             _isHotspotRunning.value = false
                             _hotspotConfig.value = null
-                            val reasonMsg = "Hotspot start failed with code: $reason"
-                            Log.e(TAG, reasonMsg)
-                            onFailed(reasonMsg)
+                            val detail = when (reason) {
+                                WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL ->
+                                    "No available Wi-Fi channel for Direct Hotspot (reason $reason)."
+                                WifiManager.LocalOnlyHotspotCallback.ERROR_GENERIC ->
+                                    "Direct Hotspot failed to start on this device (reason $reason)."
+                                WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE ->
+                                    "Another Wi-Fi Direct, Wi-Fi Aware, or tethering mode is using the Wi-Fi radio (reason $reason)."
+                                WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED ->
+                                    "Tethering or hotspot is restricted on this device or carrier profile (reason $reason)."
+                                else -> "Hotspot start failed with code: $reason"
+                            }
+                            Log.e(TAG, detail)
+                            onFailed(detail)
                         }
                     },
-                    null
+                    Handler(Looper.getMainLooper())
                 )
+            } catch (se: SecurityException) {
+                Log.w(TAG, "SecurityException starting local hotspot", se)
+                onFailed("Location or Nearby Wi-Fi permission is required to start Direct Hotspot.")
             } catch (e: Throwable) {
                 Log.e(TAG, "Exception starting local hotspot", e)
                 onFailed(e.message ?: "Failed to start hotspot")
@@ -196,7 +255,7 @@ class HotspotManager(private val context: Context) : Closeable {
                 }
 
                 activeNetworkCallback = callback
-                connectivityManager?.requestNetwork(request, callback)
+                connectivityManager?.requestNetwork(request, callback, 25_000)
                 _connectionStatus.value = "Connecting to $ssid..."
             } catch (e: Throwable) {
                 Log.e(TAG, "Error requesting hotspot network connection", e)

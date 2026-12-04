@@ -163,8 +163,8 @@ fun CosmicIntroSplash(
             targetValue = 1f,
             animationSpec = tween(durationMillis = 450, easing = LinearEasing)
         )
-        // Auto dismiss after 1.35 seconds for ultra-fluid startup
-        delay(1350)
+        // Auto dismiss after 650ms for crisp startup without eating initial taps
+        delay(650)
         triggerExit()
     }
 
@@ -252,12 +252,8 @@ fun CosmicIntroSplash(
                         )
                 )
 
-                // Central High-Res Astron Brand Mark
-                Image(
-                    painter = painterResource(id = R.drawable.astron_logo),
-                    contentDescription = "Astron Logo",
-                    modifier = Modifier.size(92.dp)
-                )
+                // Central High-Res Astron Brand Mark inside concentric medallion
+                AstronBrandMark(size = 92.dp)
             }
 
             Spacer(modifier = Modifier.height(28.dp))

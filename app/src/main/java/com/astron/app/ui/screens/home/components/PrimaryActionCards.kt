@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astron.app.core.util.LocalHapticEngine
 import com.astron.app.ui.theme.BorderLight
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
 import com.astron.app.ui.theme.ElectricBlue
 import com.astron.app.ui.theme.SurfaceLight
@@ -62,8 +64,8 @@ fun PrimaryActionCards(
                 .height(84.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(Brush.horizontalGradient(listOf(CosmicCyan, ElectricBlue)))
-                .semantics { contentDescription = "Send files, photos, videos, or apps" }
-                .clickable {
+                .semantics(mergeDescendants = true) { contentDescription = "Send files, photos, videos, or apps" }
+                .clickable(role = Role.Button) {
                     hapticEngine?.heavyClick() ?: haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onSendClicked()
                 }
@@ -133,9 +135,9 @@ fun PrimaryActionCards(
                 .height(84.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(SurfaceLight)
-                .border(1.5.dp, CosmicCyan.copy(alpha = 0.4f), RoundedCornerShape(22.dp))
-                .semantics { contentDescription = "Receive files from nearby devices" }
-                .clickable {
+                .border(1.5.dp, CosmicAccent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                .semantics(mergeDescendants = true) { contentDescription = "Receive files from nearby devices" }
+                .clickable(role = Role.Button) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onReceiveClicked()
                 }
@@ -155,13 +157,13 @@ fun PrimaryActionCards(
                         modifier = Modifier
                             .size(46.dp)
                             .clip(CircleShape)
-                            .background(CosmicCyan.copy(alpha = 0.1f)),
+                            .background(CosmicAccent.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.WifiTethering,
-                            contentDescription = "Receive",
-                            tint = CosmicCyan,
+                            contentDescription = null,
+                            tint = CosmicAccent,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -189,8 +191,8 @@ fun PrimaryActionCards(
 
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = "Receive files",
-                    tint = CosmicCyan,
+                    contentDescription = null,
+                    tint = CosmicAccent,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -205,7 +207,10 @@ fun PrimaryActionCards(
                     .clip(RoundedCornerShape(18.dp))
                     .background(SurfaceLight)
                     .border(1.dp, BorderLight, RoundedCornerShape(18.dp))
-                    .clickable {
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Open File Explorer to browse photos, videos, documents, and apps"
+                    }
+                    .clickable(role = Role.Button) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onFileBrowserClicked()
                     }
@@ -225,13 +230,13 @@ fun PrimaryActionCards(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(CosmicCyan.copy(alpha = 0.12f)),
+                                .background(CosmicAccent.copy(alpha = 0.12f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.FolderOpen,
                                 contentDescription = null,
-                                tint = CosmicCyan,
+                                tint = CosmicAccent,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -245,7 +250,7 @@ fun PrimaryActionCards(
                                 letterSpacing = 0.5.sp
                             )
                             Text(
-                                text = "Browse photos, videos, docs & APKs with live previews",
+                                text = "Browse photos, videos, docs & apps",
                                 color = TextSecondary,
                                 fontSize = 11.sp,
                                 maxLines = 1,
@@ -258,8 +263,8 @@ fun PrimaryActionCards(
 
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Open file explorer",
-                        tint = CosmicCyan,
+                        contentDescription = null,
+                        tint = CosmicAccent,
                         modifier = Modifier.size(18.dp)
                     )
                 }

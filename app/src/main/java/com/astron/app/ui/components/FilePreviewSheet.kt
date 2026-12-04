@@ -158,8 +158,14 @@ fun FilePreviewSheet(
                 mime == "application/vnd.android.package-archive" || item.name.endsWith(".apk", ignoreCase = true) -> {
                     ApkPreview(item = item)
                 }
-                mime == "application/zip" || item.name.endsWith(".zip", ignoreCase = true) -> {
-                    ZipPreview(item = item)
+                mime == "application/zip" || item.name.endsWith(".zip", ignoreCase = true) || item.name.endsWith(".apks", ignoreCase = true) -> {
+                    val isSingleApkPreviewFallback = item.name.endsWith(".apks", ignoreCase = true) &&
+                        item.realFilePath?.endsWith(".apk", ignoreCase = true) == true
+                    if (isSingleApkPreviewFallback) {
+                        ApkPreview(item = item)
+                    } else {
+                        ZipPreview(item = item)
+                    }
                 }
                 else -> {
                     GenericFilePreview(item = item)
@@ -288,6 +294,14 @@ private fun AudioPreview(item: TransferItem) {
         }
     }
 
+    LaunchedEffect(isPlaying) {
+        while (isPlaying) {
+            currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            durationMs = exoPlayer.duration.coerceAtLeast(durationMs)
+            kotlinx.coroutines.delay(200L)
+        }
+    }
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -332,9 +346,32 @@ private fun AudioPreview(item: TransferItem) {
                     progress = { if (durationMs > 0) (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f },
                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatPreviewDuration(currentPositionMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (durationMs > 0L) formatPreviewDuration(durationMs) else "--:--",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
+}
+
+private fun formatPreviewDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return "%02d:%02d".format(mins, secs)
 }
 
 @Composable
@@ -429,29 +466,55 @@ private fun ApkPreview(item: TransferItem) {
     var appLabel by remember { mutableStateOf<String?>(null) }
     var packageName by remember { mutableStateOf<String?>(null) }
     var versionName by remember { mutableStateOf<String?>(null) }
+    var apkIconBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(item) {
         withContext(Dispatchers.IO) {
             try {
                 val filePath = item.realFilePath ?: item.uri?.path ?: if (item.uriString.startsWith("file://")) item.uriString.removePrefix("file://") else null
-                if (filePath != null) {
-                    val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                var info = if (filePath != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         pm.getPackageArchiveInfo(filePath, PackageManager.PackageInfoFlags.of(0))
                     } else {
                         @Suppress("DEPRECATION")
                         pm.getPackageArchiveInfo(filePath, 0)
                     }
+                } else null
 
-                    if (info != null) {
-                        val appInfo = info.applicationInfo
-                        if (appInfo != null) {
+                if (info == null && item.id.contains(".")) {
+                    info = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            pm.getPackageInfo(item.id, PackageManager.PackageInfoFlags.of(0))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pm.getPackageInfo(item.id, 0)
+                        }
+                    } catch (_: Throwable) { null }
+                }
+
+                if (info != null) {
+                    val appInfo = info.applicationInfo
+                    if (appInfo != null) {
+                        if (filePath != null) {
                             appInfo.sourceDir = filePath
                             appInfo.publicSourceDir = filePath
-                            appLabel = pm.getApplicationLabel(appInfo).toString()
                         }
-                        packageName = info.packageName
-                        versionName = info.versionName
+                        appLabel = pm.getApplicationLabel(appInfo).toString()
+                        val drawable = try {
+                            pm.getApplicationIcon(appInfo)
+                        } catch (_: Throwable) { null }
+                        if (drawable != null) {
+                            val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 112
+                            val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 112
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            val canvas = android.graphics.Canvas(bmp)
+                            drawable.setBounds(0, 0, canvas.width, canvas.height)
+                            drawable.draw(canvas)
+                            apkIconBitmap = bmp
+                        }
                     }
+                    packageName = info.packageName
+                    versionName = info.versionName
                 }
             } catch (e: Exception) {
                 Log.e("FilePreviewSheet", "APK preview error", e)
@@ -478,12 +541,22 @@ private fun ApkPreview(item: TransferItem) {
                 modifier = Modifier.size(56.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Android,
-                        contentDescription = null,
-                        modifier = Modifier.size(36.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                    if (apkIconBitmap != null) {
+                        Image(
+                            bitmap = apkIconBitmap!!.asImageBitmap(),
+                            contentDescription = appLabel ?: item.name,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Android,
+                            contentDescription = null,
+                            modifier = Modifier.size(36.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
@@ -514,6 +587,57 @@ private fun ApkPreview(item: TransferItem) {
 
 @Composable
 private fun ZipPreview(item: TransferItem) {
+    val context = LocalContext.current
+    var entries by remember { mutableStateOf<List<ZipEntryInfo>>(emptyList()) }
+    var totalEntries by remember { mutableStateOf(0) }
+    var uncompressedBytes by remember { mutableStateOf(0L) }
+    var isLoading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(item) {
+        withContext(Dispatchers.IO) {
+            val collected = mutableListOf<ZipEntryInfo>()
+            var count = 0
+            var totalUncompressed = 0L
+            try {
+                val uri = item.uri ?: item.realFilePath?.let { Uri.fromFile(File(it)) }
+                val rawStream = when {
+                    item.realFilePath != null && File(item.realFilePath!!).exists() -> File(item.realFilePath!!).inputStream()
+                    uri != null -> context.contentResolver.openInputStream(uri)
+                    else -> null
+                }
+                rawStream?.use { stream ->
+                    java.util.zip.ZipInputStream(java.io.BufferedInputStream(stream)).use { zis ->
+                        while (true) {
+                            val entry = zis.nextEntry ?: break
+                            count++
+                            val size = entry.size.coerceAtLeast(0L)
+                            totalUncompressed += size
+                            if (collected.size < 25) {
+                                collected.add(
+                                    ZipEntryInfo(
+                                        name = entry.name,
+                                        size = size,
+                                        compressedSize = entry.compressedSize.coerceAtLeast(0L),
+                                        isDirectory = entry.isDirectory,
+                                        time = entry.time
+                                    )
+                                )
+                            }
+                            zis.closeEntry()
+                            if (count >= 500) break
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("FilePreviewSheet", "ZIP inspection error", e)
+            }
+            entries = collected
+            totalEntries = count
+            uncompressedBytes = totalUncompressed
+            isLoading = false
+        }
+    }
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -532,15 +656,53 @@ private fun ZipPreview(item: TransferItem) {
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = "ZIP Compressed Archive",
+                        text = if (isLoading) "Inspecting ZIP Archive..." else "ZIP Archive • $totalEntries entries",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Can be unpacked inside Astron after transfer",
+                        text = if (!isLoading && uncompressedBytes > 0L) {
+                            "Uncompressed size: ${AppFileManager.formatFileSize(uncompressedBytes)}"
+                        } else {
+                            "Ready to extract inside Astron after transfer"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            if (entries.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 150.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(entries) { e ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = e.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!e.isDirectory && e.size > 0L) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = AppFileManager.formatFileSize(e.size),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

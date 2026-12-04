@@ -11,6 +11,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.astron.app.core.model.TransferItem
+import com.astron.app.core.util.AppFileManager
+import com.astron.app.core.util.InstalledAppItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -48,14 +50,32 @@ data class BrowserFileItem(
     val category: FileCategory,
     val isAppPackage: Boolean = false,
     val packageName: String? = null,
-    val appVersion: String? = null
+    val appVersion: String? = null,
+    val splitPaths: List<String> = emptyList()
 ) {
-    fun toTransferItem(): TransferItem {
+    val isSplitBundle: Boolean get() = splitPaths.isNotEmpty()
+
+    fun toTransferItem(cacheDir: File? = null): TransferItem {
+        if (isAppPackage && cacheDir != null && splitPaths.isNotEmpty() && uri.scheme == "file") {
+            val baseFile = uri.path?.let { File(it) }
+            if (baseFile != null && baseFile.exists()) {
+                val installedItem = InstalledAppItem(
+                    packageName = packageName ?: id,
+                    appName = name.substringBeforeLast("."),
+                    apkFile = baseFile,
+                    size = size,
+                    icon = null,
+                    versionName = appVersion ?: "1.0",
+                    splitApkFiles = splitPaths.map { File(it) }.filter { it.exists() }
+                )
+                return AppFileManager.appToTransferItem(installedItem, cacheDir)
+            }
+        }
         return TransferItem(
             id = id,
-            name = name,
-            size = size,
-            mimeType = mimeType,
+            name = if (isSplitBundle) name.replace(".apks", ".apk") else name,
+            size = if (isSplitBundle && uri.scheme == "file") uri.path?.let { File(it).length() } ?: size else size,
+            mimeType = if (isSplitBundle) "application/vnd.android.package-archive" else mimeType,
             uri = uri,
             realFilePath = if (uri.scheme == "file") uri.path else null
         )
@@ -231,8 +251,10 @@ class FileBrowserManager @Inject constructor(
         return queryMediaStore(
             contentUri = MediaStore.Files.getContentUri("external"),
             projection = projection,
-            sortOrder = "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC LIMIT 50",
-            category = FileCategory.RECENT
+            selection = "${MediaStore.Files.FileColumns.SIZE} > 0",
+            sortOrder = "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC",
+            category = FileCategory.RECENT,
+            maxResults = 50
         )
     }
 
@@ -264,20 +286,28 @@ class FileBrowserManager @Inject constructor(
                 val sourceDir = appInfo.sourceDir ?: continue
                 val apkFile = File(sourceDir)
                 if (apkFile.exists()) {
+                    val splitFiles = appInfo.splitSourceDirs
+                        ?.map { File(it) }
+                        ?.filter { it.exists() }
+                        ?: emptyList()
+                    val splitPathList = splitFiles.map { it.absolutePath }
+                    val totalSize = apkFile.length() + splitFiles.sumOf { it.length() }
                     val appLabel = pm.getApplicationLabel(appInfo).toString()
                     val versionName = pkg.versionName ?: "1.0"
+                    val isSplit = splitPathList.isNotEmpty()
                     list.add(
                         BrowserFileItem(
                             id = pkg.packageName,
-                            name = "$appLabel-$versionName.apk",
-                            size = apkFile.length(),
-                            mimeType = "application/vnd.android.package-archive",
+                            name = if (isSplit) "$appLabel-$versionName.apks" else "$appLabel-$versionName.apk",
+                            size = totalSize,
+                            mimeType = if (isSplit) "application/zip" else "application/vnd.android.package-archive",
                             uri = Uri.fromFile(apkFile),
                             dateModified = apkFile.lastModified(),
                             category = FileCategory.APKS,
                             isAppPackage = true,
                             packageName = pkg.packageName,
-                            appVersion = versionName
+                            appVersion = versionName,
+                            splitPaths = splitPathList
                         )
                     )
                 }
@@ -295,17 +325,36 @@ class FileBrowserManager @Inject constructor(
         selection: String? = null,
         selectionArgs: Array<String>? = null,
         sortOrder: String? = "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
-        category: FileCategory
+        category: FileCategory,
+        maxResults: Int = Int.MAX_VALUE
     ): List<BrowserFileItem> {
         val results = mutableListOf<BrowserFileItem>()
         try {
-            val cursor: Cursor? = context.contentResolver.query(
-                contentUri,
-                projection,
-                selection,
-                selectionArgs,
-                sortOrder
-            )
+            val cursor: Cursor? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val queryArgs = android.os.Bundle().apply {
+                    if (!selection.isNullOrBlank()) {
+                        putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                    }
+                    if (selectionArgs != null) {
+                        putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
+                    }
+                    if (!sortOrder.isNullOrBlank()) {
+                        putString(android.content.ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sortOrder)
+                    }
+                    if (maxResults in 1 until Int.MAX_VALUE) {
+                        putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, maxResults)
+                    }
+                }
+                context.contentResolver.query(contentUri, projection, queryArgs, null)
+            } else {
+                context.contentResolver.query(
+                    contentUri,
+                    projection,
+                    selection,
+                    selectionArgs,
+                    sortOrder
+                )
+            }
 
             cursor?.use {
                 val idCol = it.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
@@ -314,7 +363,7 @@ class FileBrowserManager @Inject constructor(
                 val mimeCol = it.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
                 val dateCol = it.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
 
-                while (it.moveToNext()) {
+                while (it.moveToNext() && results.size < maxResults) {
                     val id = it.getLong(idCol)
                     val name = it.getString(nameCol) ?: "Unknown"
                     val size = it.getLong(sizeCol)
@@ -342,6 +391,11 @@ class FileBrowserManager @Inject constructor(
         }
         return results
     }
+
+    suspend fun prepareTransferItems(items: Collection<BrowserFileItem>): List<TransferItem> =
+        withContext(Dispatchers.IO) {
+            items.map { it.toTransferItem(context.cacheDir) }
+        }
 
     private fun getMimeType(extension: String): String {
         return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase())

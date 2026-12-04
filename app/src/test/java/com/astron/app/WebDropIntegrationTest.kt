@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -94,7 +95,7 @@ class WebDropIntegrationTest {
                     }
                     val body = responseLines.joinToString("\n")
                     assertTrue("Response must contain device name", body.contains("Astron-Test-Device"))
-                    assertTrue("Response must contain CORS header", body.contains("Access-Control-Allow-Origin: *"))
+                    assertFalse("Response must not expose wildcard CORS", body.contains("Access-Control-Allow-Origin: *"))
                     assertTrue("Response must contain sample.pdf", body.contains("sample.pdf"))
                 }
 
@@ -119,12 +120,12 @@ class WebDropIntegrationTest {
                     assertTrue("JSON must contain Astron-Test-Device", body.contains("Astron-Test-Device"))
                 }
 
-                // 3. Test OPTIONS /api/upload (CORS preflight)
+                // 3. Test OPTIONS /api/upload (CORS preflight strict origin check)
                 Socket("127.0.0.1", testPort).use { socket ->
                     val out = OutputStreamWriter(socket.getOutputStream())
                     val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
 
-                    out.write("OPTIONS /api/upload HTTP/1.1\r\nHost: 127.0.0.1:$testPort\r\n\r\n")
+                    out.write("OPTIONS /api/upload HTTP/1.1\r\nHost: 127.0.0.1:$testPort\r\nOrigin: https://evil.example\r\n\r\n")
                     out.flush()
 
                     val statusLine = reader.readLine()
@@ -136,7 +137,27 @@ class WebDropIntegrationTest {
                         responseLines.add(line!!)
                     }
                     val body = responseLines.joinToString("\n")
-                    assertTrue("Must include Access-Control-Allow-Origin", body.contains("Access-Control-Allow-Origin: *"))
+                    assertFalse("Untrusted origin must not receive ACAO header", body.contains("Access-Control-Allow-Origin"))
+                }
+
+                // 3b. Test OPTIONS /api/upload from trusted loopback origin
+                Socket("127.0.0.1", testPort).use { socket ->
+                    val out = OutputStreamWriter(socket.getOutputStream())
+                    val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+
+                    out.write("OPTIONS /api/upload HTTP/1.1\r\nHost: 127.0.0.1:$testPort\r\nOrigin: http://127.0.0.1:$testPort\r\n\r\n")
+                    out.flush()
+
+                    val statusLine = reader.readLine()
+                    assertTrue("Status must be 204 No Content: $statusLine", statusLine?.contains("204 No Content") == true)
+
+                    val responseLines = mutableListOf<String>()
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        responseLines.add(line!!)
+                    }
+                    val body = responseLines.joinToString("\n")
+                    assertTrue("Trusted loopback origin must receive matching ACAO", body.contains("Access-Control-Allow-Origin: http://127.0.0.1:$testPort"))
                     assertTrue("Must include Access-Control-Allow-Methods", body.contains("Access-Control-Allow-Methods"))
                 }
 

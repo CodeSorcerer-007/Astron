@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -19,22 +21,30 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
+import com.astron.app.core.nfc.NfcManager
 import com.astron.app.core.util.NetworkUtils
+import com.astron.app.transport.CapabilityDetector
+import com.astron.app.transport.webdrop.WebDropServer
 import com.astron.app.ui.theme.CosmicCyan
-import com.astron.app.ui.theme.CrimsonError
-import com.astron.app.ui.theme.EmeraldVerified
+import com.astron.app.ui.theme.ErrorAccent
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.TextPrimary
 import com.astron.app.ui.theme.TextSecondary
+import com.astron.app.ui.theme.VerifiedAccent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,6 +56,17 @@ fun HomeDiagnosticsSheet(
     onDismiss: () -> Unit,
     onNavigateToSettings: () -> Unit
 ) {
+    val context = LocalContext.current
+    val caps = remember(localIp) { CapabilityDetector.refresh(context) }
+    val activeWebDropUrl = WebDropServer.activeInstance?.displayUrl
+    val hasHce = remember { NfcManager.isHceSupported(context) }
+    val staApConcurrent = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            runCatching { wm?.isStaApConcurrencySupported ?: false }.getOrDefault(false)
+        } else false
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = SurfaceLight,
@@ -54,6 +75,7 @@ fun HomeDiagnosticsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp)
         ) {
             Row(
@@ -62,7 +84,7 @@ fun HomeDiagnosticsSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Telemetry & Diagnostics",
+                    text = "Live System Telemetry",
                     color = TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
@@ -70,13 +92,13 @@ fun HomeDiagnosticsSheet(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (localIp != null) EmeraldVerified.copy(alpha = 0.12f) else CrimsonError.copy(alpha = 0.12f))
-                        .border(1.dp, if (localIp != null) EmeraldVerified.copy(alpha = 0.3f) else CrimsonError.copy(alpha = 0.3f), RoundedCornerShape(999.dp))
+                        .background(if (localIp != null) VerifiedAccent.copy(alpha = 0.14f) else ErrorAccent.copy(alpha = 0.14f))
+                        .border(1.dp, if (localIp != null) VerifiedAccent.copy(alpha = 0.35f) else ErrorAccent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (localIp != null) "Online" else "Offline",
-                        color = if (localIp != null) EmeraldVerified else CrimsonError,
+                        text = if (localIp != null) "LAN Ready" else "Offline",
+                        color = if (localIp != null) VerifiedAccent else ErrorAccent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -87,17 +109,15 @@ fun HomeDiagnosticsSheet(
 
             DiagnosticItem("Device Identity", "$deviceName (${android.os.Build.MODEL})")
             DiagnosticItem("Local IPv4 Address", localIp ?: "No active Wi-Fi interface")
-            DiagnosticItem("LAN Socket Port", "TCP 52737 (Framed Binary Stream)")
-            DiagnosticItem("Web Drop Server", if (localIp != null) "http://$localIp:8080" else "Offline")
-            DiagnosticItem("P2P Hotspot Mode", "Local-Only SoftAP Ready")
-            DiagnosticItem("Parallel Streams", "Multi-Socket Engine (up to 3x)")
-            DiagnosticItem("Encryption Core", "AES-256-GCM • ECDH P-256 PFS")
-            DiagnosticItem("Side-Channel Guard", "Constant-Time Hash & Token Verification")
-            DiagnosticItem("STUN Traversal Engine", "RFC 5389 Active (Binding Discovery)")
-            DiagnosticItem("Router Port Mapping", "UPnP / NAT-PMP Direct WAN Ready")
-            DiagnosticItem("Multicast Group", "239.255.42.99:52738 (XOR FEC Active)")
-            DiagnosticItem("BLE Beaconing", "Low-Power Proximity Discovery Active")
-            DiagnosticItem("Background Service", "Foreground Service (dataSync + connectedDevice)")
+            DiagnosticItem("Network Type", caps.networkType.name)
+            DiagnosticItem("LAN Socket Port", "TCP 52737 (ECDH P-256 + AES-256-GCM)")
+            DiagnosticItem("Web Drop Server", activeWebDropUrl ?: "Standby (starts on Web Drop screen)")
+            DiagnosticItem("Wi-Fi Direct / Aware", "Direct: ${if (caps.hasWifiDirect) "Supported" else "No"} • Aware: ${if (caps.hasWifiAware) "Supported" else "No"}")
+            DiagnosticItem("STA + AP Hotspot", if (staApConcurrent) "Dual-Concurrency Supported" else "Single-Radio (Exclusive SoftAP)")
+            DiagnosticItem("Bluetooth / BLE / NFC", "BLE: ${if (caps.hasBle) "Supported" else "No"} • NFC HCE: ${if (hasHce) "Active" else if (caps.hasNfc) "Reader Only" else "No"}")
+            DiagnosticItem("USB Host / OTG", if (caps.hasUsbDriveAttached) "Drive Mounted" else if (caps.hasUsbHost) "Host Ready (No Drive)" else "Unsupported")
+            DiagnosticItem("Chunk Adaptation", "32 KB – 512 KB (RTT & priority adaptive)")
+            DiagnosticItem("Integrity Policy", "SHA-256 Verification (LAN/Optical) • CRC32 FEC")
             DiagnosticItem("Storage Remaining", "${NetworkUtils.formatBytes(freeStorage)} free of ${NetworkUtils.formatBytes(totalStorage)}")
 
             Spacer(modifier = Modifier.height(20.dp))

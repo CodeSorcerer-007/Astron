@@ -26,17 +26,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astron.app.core.util.LocalHapticEngine
 import com.astron.app.ui.theme.BorderLight
-import com.astron.app.ui.theme.CrimsonError
-import com.astron.app.ui.theme.EmeraldVerified
+import com.astron.app.ui.theme.ErrorAccent
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.TextPrimary
 import com.astron.app.ui.theme.TextSecondary
+import com.astron.app.ui.theme.VerifiedAccent
 
 @Composable
 fun HomeTopBar(
@@ -65,7 +68,10 @@ fun HomeTopBar(
                 .clip(RoundedCornerShape(999.dp))
                 .background(SurfaceLight)
                 .border(1.dp, BorderLight, RoundedCornerShape(999.dp))
-                .clickable {
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Device $deviceName, ${if (localIp != null) "online" else "offline"}. Tap for diagnostics"
+                }
+                .clickable(role = Role.Button) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onOpenDiagnostics()
                 }
@@ -75,7 +81,7 @@ fun HomeTopBar(
             Box(
                 modifier = Modifier
                     .size(8.dp)
-                    .background(if (localIp != null) EmeraldVerified else CrimsonError, CircleShape)
+                    .background(if (localIp != null) VerifiedAccent else ErrorAccent, CircleShape)
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(

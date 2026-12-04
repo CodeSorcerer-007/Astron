@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.CheckCircle
@@ -41,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,27 +72,50 @@ import com.astron.app.ui.components.CosmicStarfield
 import com.astron.app.ui.components.HolographicOrbitalSpeedometer
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
-import com.astron.app.ui.theme.CrimsonError
-import com.astron.app.ui.theme.EmeraldVerified
-import com.astron.app.ui.theme.RadiantAmber
+import com.astron.app.ui.theme.ErrorAccent
 import com.astron.app.ui.theme.SurfaceHover
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.SurfaceSubtle
 import com.astron.app.ui.theme.TextPrimary
 import com.astron.app.ui.theme.TextSecondary
+import com.astron.app.ui.theme.VerifiedAccent
+import com.astron.app.ui.theme.WarningAccent
 
 @Composable
 fun TransferScreen(
     onDismiss: () -> Unit,
     viewModel: TransferViewModel = hiltViewModel()
 ) {
-    val haptic = LocalHapticFeedback.current
-    val context = LocalContext.current
-    val hapticEngine = remember(context) { HapticFeedbackManager(context) }
     val currentSession by viewModel.session.collectAsState()
     val isPaused by viewModel.isPaused.collectAsState()
     val hapticsEnabled by viewModel.hapticsEnabled.collectAsState()
+
+    TransferContent(
+        currentSession = currentSession,
+        isPaused = isPaused,
+        hapticsEnabled = hapticsEnabled,
+        onTogglePause = { viewModel.togglePause() },
+        onCancelTransfer = { viewModel.cancelTransfer() },
+        onDismissSession = { viewModel.dismissSession() },
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+fun TransferContent(
+    currentSession: com.astron.app.core.model.TransferSession?,
+    isPaused: Boolean,
+    hapticsEnabled: Boolean = false,
+    onTogglePause: () -> Unit,
+    onCancelTransfer: () -> Unit,
+    onDismissSession: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val hapticEngine = remember(context) { HapticFeedbackManager(context) }
 
     val progress = currentSession?.progress ?: 0f
     val animatedProgress by animateFloatAsState(targetValue = progress, label = "progress")
@@ -111,7 +137,7 @@ fun TransferScreen(
 
     BackHandler {
         if (isTerminal) {
-            viewModel.dismissSession()
+            onDismissSession()
         }
         onDismiss()
     }
@@ -147,10 +173,94 @@ fun TransferScreen(
     Box(modifier = Modifier.fillMaxSize().background(CanvasLight)) {
         CosmicStarfield(starCount = 35)
 
+        val isIntegrityVerified = currentSession?.transport != com.astron.app.core.model.TransportType.MULTICAST_GROUP &&
+            totalFiles > 0 &&
+            (currentSession?.verifiedFilesCount ?: 0) >= totalFiles
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+            bottomBar = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    if (isTerminal) {
+                        Button(
+                            onClick = {
+                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDismissSession()
+                                onDismiss()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isCompleted) CosmicCyan else SurfaceHover,
+                                contentColor = if (isCompleted) Color.White else TextPrimary
+                            )
+                        ) {
+                            Text(
+                                text = if (isCompleted) "Done" else "Dismiss",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onTogglePause()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                                border = BorderStroke(1.dp, BorderLight)
+                            ) {
+                                Icon(
+                                    imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                    contentDescription = if (isPaused) "Resume" else "Pause",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(if (isPaused) "Resume" else "Pause", fontWeight = FontWeight.SemiBold)
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onCancelTransfer()
+                                    onDismiss()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ErrorAccent.copy(alpha = 0.14f),
+                                    contentColor = ErrorAccent
+                                )
+                            ) {
+                                Text("Cancel", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -158,7 +268,7 @@ fun TransferScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 16.dp),
+                .padding(top = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -167,19 +277,19 @@ fun TransferScreen(
                     .clip(RoundedCornerShape(999.dp))
                     .background(
                         when {
-                            isCompleted -> EmeraldVerified.copy(alpha = 0.12f)
-                            isFailed -> CrimsonError.copy(alpha = 0.12f)
-                            isCancelled -> RadiantAmber.copy(alpha = 0.12f)
-                            else -> CosmicCyan.copy(alpha = 0.1f)
+                            isCompleted -> VerifiedAccent.copy(alpha = 0.14f)
+                            isFailed -> ErrorAccent.copy(alpha = 0.14f)
+                            isCancelled -> WarningAccent.copy(alpha = 0.14f)
+                            else -> CosmicAccent.copy(alpha = 0.12f)
                         }
                     )
                     .border(
                         1.dp,
                         when {
-                            isCompleted -> EmeraldVerified
-                            isFailed -> CrimsonError
-                            isCancelled -> RadiantAmber
-                            else -> CosmicCyan.copy(alpha = 0.3f)
+                            isCompleted -> VerifiedAccent
+                            isFailed -> ErrorAccent
+                            isCancelled -> WarningAccent
+                            else -> CosmicAccent.copy(alpha = 0.35f)
                         },
                         RoundedCornerShape(999.dp)
                     )
@@ -196,10 +306,10 @@ fun TransferScreen(
                         else -> state.name
                     },
                     color = when {
-                        isCompleted -> EmeraldVerified
-                        isFailed -> CrimsonError
-                        isCancelled -> RadiantAmber
-                        else -> CosmicCyan
+                        isCompleted -> VerifiedAccent
+                        isFailed -> ErrorAccent
+                        isCancelled -> WarningAccent
+                        else -> CosmicAccent
                     },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -211,9 +321,9 @@ fun TransferScreen(
                 onClick = {
                     if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     if (isTerminal) {
-                        viewModel.dismissSession()
+                        onDismissSession()
                     } else {
-                        viewModel.cancelTransfer()
+                        onCancelTransfer()
                     }
                     onDismiss()
                 }
@@ -242,10 +352,10 @@ fun TransferScreen(
                     .size(8.dp)
                     .background(
                         when {
-                            isCompleted -> EmeraldVerified
-                            isFailed -> CrimsonError
-                            isCancelled -> RadiantAmber
-                            else -> CosmicCyan
+                            isCompleted -> VerifiedAccent
+                            isFailed -> ErrorAccent
+                            isCancelled -> WarningAccent
+                            else -> CosmicAccent
                         },
                         CircleShape
                     )
@@ -261,7 +371,7 @@ fun TransferScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Large Holographic Planetary Orbital Speedometer Centerpiece
         HolographicOrbitalSpeedometer(
@@ -272,30 +382,25 @@ fun TransferScreen(
             speedBytesPerSec = speed,
             etaSeconds = eta,
             isPaused = isPaused,
+            isIntegrityVerified = isIntegrityVerified,
             errorMessage = currentSession?.errorMessage
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Speed & ETA Telemetry
+        // ETA & Pause Status Telemetry (speed lives in orb badge + LIVE SPEED graph card)
         AnimatedVisibility(visible = !isTerminal) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = if (isPaused) "Transfer Paused" else NetworkUtils.formatSpeed(speed),
-                    color = if (isPaused) TextSecondary else CosmicCyan,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = if (isPaused) "Tap Resume to continue" else NetworkUtils.formatEta(eta),
-                    color = TextSecondary,
-                    fontSize = 13.sp
+                    text = if (isPaused) "Transfer Paused • Tap Resume to continue" else NetworkUtils.formatEta(eta),
+                    color = if (isPaused) WarningAccent else TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = if (isPaused) FontWeight.SemiBold else FontWeight.Medium
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Smooth Progress Bar
         LinearProgressIndicator(
@@ -305,13 +410,15 @@ fun TransferScreen(
                 .height(8.dp)
                 .clip(RoundedCornerShape(4.dp)),
             color = when {
-                isCompleted -> EmeraldVerified
-                isFailed -> CrimsonError
-                isCancelled -> RadiantAmber
-                else -> CosmicCyan
+                isCompleted -> VerifiedAccent
+                isFailed -> ErrorAccent
+                isCancelled -> WarningAccent
+                else -> CosmicAccent
             },
             trackColor = SurfaceSubtle,
-            strokeCap = StrokeCap.Round
+            strokeCap = StrokeCap.Round,
+            drawStopIndicator = {},
+            gapSize = 0.dp
         )
 
         Spacer(modifier = Modifier.height(18.dp))
@@ -342,7 +449,7 @@ fun TransferScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "$completedFiles files completed",
+                        text = "$completedFiles ${if (completedFiles == 1) "file" else "files"} completed",
                         color = TextPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -369,7 +476,7 @@ fun TransferScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
                             contentDescription = "Current active file",
-                            tint = CosmicCyan,
+                            tint = CosmicAccent,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -385,80 +492,8 @@ fun TransferScreen(
                 }
             }
         }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        // Action Controls
-        if (isTerminal) {
-            Button(
-                onClick = {
-                    if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    viewModel.dismissSession()
-                    onDismiss()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isCompleted) CosmicCyan else SurfaceHover,
-                    contentColor = if (isCompleted) Color.White else TextPrimary
-                )
-            ) {
-                Text(
-                    text = if (isCompleted) "Done" else "Dismiss",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                // FUNCTIONAL PAUSE BUTTON
-                OutlinedButton(
-                    onClick = {
-                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        viewModel.togglePause()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                    border = BorderStroke(1.dp, BorderLight)
-                ) {
-                    Icon(
-                        imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                        contentDescription = if (isPaused) "Resume" else "Pause",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (isPaused) "Resume" else "Pause", fontWeight = FontWeight.SemiBold)
-                }
-
-                Button(
-                    onClick = {
-                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        viewModel.cancelTransfer()
-                        onDismiss()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SurfaceSubtle,
-                        contentColor = TextSecondary
-                    )
-                ) {
-                    Text("Cancel", fontWeight = FontWeight.SemiBold, color = TextSecondary)
-                }
-            }
+        Spacer(modifier = Modifier.height(12.dp))
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

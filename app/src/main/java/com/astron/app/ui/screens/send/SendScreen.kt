@@ -1,5 +1,6 @@
 package com.astron.app.ui.screens.send
 
+import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -26,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.astron.app.core.nfc.NfcManager
 import com.astron.app.ui.components.CosmicStarfield
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -49,20 +51,26 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -75,6 +83,7 @@ import com.astron.app.ui.components.CameraQrScanner
 import com.astron.app.ui.components.ProximityRadarSheet
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
 import com.astron.app.ui.theme.ElectricBlue
 import com.astron.app.ui.theme.StellarViolet
@@ -87,8 +96,11 @@ import java.net.URLDecoder
 
 import com.astron.app.core.util.PairingUtils
 import com.astron.app.core.model.TransferItem
+import com.google.accompanist.permissions.ExperimentalPermissionsApi
+import com.google.accompanist.permissions.isGranted
+import com.google.accompanist.permissions.rememberPermissionState
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
 fun SendScreen(
     onNavigateBack: () -> Unit,
@@ -103,6 +115,10 @@ fun SendScreen(
 ) {
     val haptic = LocalHapticFeedback.current
     val hapticEngine = com.astron.app.core.util.LocalHapticEngine.current
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val coroutineScope = rememberCoroutineScope()
+    val accent = CosmicAccent
 
     val selectedItems by viewModel.selectedItems.collectAsState()
     val discoveredPeers by viewModel.discoveredPeers.collectAsState()
@@ -112,6 +128,18 @@ fun SendScreen(
     var showDirectQrScanner by remember { mutableStateOf(false) }
     var previewItem by remember { mutableStateOf<TransferItem?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    DisposableEffect(activity) {
+        if (activity != null) {
+            NfcManager.enableReaderMode(activity) { nfcPayload ->
+                viewModel.handleNfcPeer(nfcPayload.toPeerDevice())
+                showRadarSheet = true
+            }
+        }
+        onDispose {
+            activity?.let { NfcManager.disableReaderMode(it) }
+        }
+    }
 
     LaunchedEffect(initialUris) {
         viewModel.initializeWithUris(initialUris)
@@ -174,7 +202,7 @@ fun SendScreen(
                             Icon(
                                 imageVector = Icons.Default.QrCodeScanner,
                                 contentDescription = "Scan Receiver QR",
-                                tint = CosmicCyan
+                                tint = accent
                             )
                         }
                     },
@@ -197,9 +225,9 @@ fun SendScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${selectedItems.size} items ready",
-                                    color = TextPrimary,
+        Text(
+            text = "${selectedItems.size} ${if (selectedItems.size == 1) "item" else "items"} ready",
+            color = TextPrimary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -207,7 +235,7 @@ fun SendScreen(
                                 )
                                 Text(
                                     text = NetworkUtils.formatBytes(totalBytes),
-                                    color = CosmicCyan,
+                                    color = accent,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -537,14 +565,19 @@ fun SendScreen(
             onDismiss = { showAppPickerSheet = false },
             onAppsSelected = { chosenApps ->
                 showAppPickerSheet = false
-                val transferItems = chosenApps.map { AppFileManager.appToTransferItem(it) }
-                viewModel.addTransferItems(transferItems)
+                coroutineScope.launch {
+                    val transferItems = withContext(Dispatchers.IO) {
+                        chosenApps.map { AppFileManager.appToTransferItem(it, context.cacheDir) }
+                    }
+                    viewModel.addTransferItems(transferItems)
+                }
             }
         )
     }
 
-    // Direct QR Scanner Modal
+            // Direct QR Scanner Modal
     if (showDirectQrScanner) {
+        val qrCameraPerm = rememberPermissionState(android.Manifest.permission.CAMERA)
         ModalBottomSheet(
             onDismissRequest = { showDirectQrScanner = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -574,20 +607,42 @@ fun SendScreen(
                         .fillMaxWidth()
                         .height(300.dp)
                         .clip(RoundedCornerShape(20.dp))
-                        .border(1.dp, BorderLight, RoundedCornerShape(20.dp))
+                        .border(1.dp, BorderLight, RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    CameraQrScanner(
-                        modifier = Modifier.fillMaxSize(),
-                        onQrScanned = { qrText ->
-                            val peer = PairingUtils.parsePairingQr(qrText)
-                            if (peer != null) {
-                                showDirectQrScanner = false
-                                viewModel.sendToPeer(peer) {
-                                    onTransferStarted()
+                    if (qrCameraPerm.status.isGranted) {
+                        CameraQrScanner(
+                            modifier = Modifier.fillMaxSize(),
+                            onQrScanned = { qrText ->
+                                val peer = PairingUtils.parsePairingQr(qrText)
+                                if (peer != null) {
+                                    showDirectQrScanner = false
+                                    viewModel.sendToPeer(peer) {
+                                        onTransferStarted()
+                                    }
                                 }
                             }
+                        )
+                    } else {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(20.dp)
+                        ) {
+                            Text(
+                                text = "Camera permission is required to scan pairing QR codes",
+                                color = TextSecondary,
+                                fontSize = 13.sp,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(
+                                onClick = { qrCameraPerm.launchPermissionRequest() },
+                                colors = ButtonDefaults.buttonColors(containerColor = CosmicCyan)
+                            ) {
+                                Text("Grant Camera Permission", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
                         }
-                    )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))

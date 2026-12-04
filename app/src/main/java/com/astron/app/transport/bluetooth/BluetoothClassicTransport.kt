@@ -107,6 +107,20 @@ class BluetoothClassicTransport(private val context: Context) {
     private fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
+    private fun hasScanPermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            hasPermission(Manifest.permission.BLUETOOTH_SCAN)
+        } else {
+            hasPermission(Manifest.permission.BLUETOOTH_ADMIN)
+        }
+
+    private fun hasConnectPermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            hasPermission(Manifest.permission.BLUETOOTH)
+        }
+
     // ─────────────────────────────────────────────────────────────────────────────
     // Discovery — scan for nearby Bluetooth devices
     // ─────────────────────────────────────────────────────────────────────────────
@@ -148,6 +162,10 @@ class BluetoothClassicTransport(private val context: Context) {
             addAction(BluetoothDevice.ACTION_FOUND)
             addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
         }
+        if (!hasScanPermission()) {
+            Log.w(TAG, "Bluetooth scan permission missing")
+            return
+        }
         try {
             ContextCompat.registerReceiver(
                 context,
@@ -160,6 +178,8 @@ class BluetoothClassicTransport(private val context: Context) {
             _discoveredDevices.value = emptyList()
             _connectionState.value = BluetoothConnectionState.Discovering(0)
             Log.d(TAG, "BT discovery started")
+        } catch (se: SecurityException) {
+            Log.w(TAG, "SecurityException starting BT discovery", se)
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to start BT discovery", e)
         }
@@ -167,17 +187,22 @@ class BluetoothClassicTransport(private val context: Context) {
 
     fun stopDiscovery() {
         try {
-            bluetoothAdapter?.cancelDiscovery()
+            if (hasScanPermission()) {
+                bluetoothAdapter?.cancelDiscovery()
+            }
             discoveryReceiver?.let { context.unregisterReceiver(it) }
             discoveryReceiver = null
+        } catch (_: SecurityException) {
         } catch (_: Throwable) {}
     }
 
     /** Returns the set of already-paired (bonded) devices. */
     fun getPairedDevices(): Set<BluetoothDevice> {
-        if (!isAvailable()) return emptySet()
+        if (!isAvailable() || !hasConnectPermission()) return emptySet()
         return try {
             bluetoothAdapter?.bondedDevices ?: emptySet()
+        } catch (_: SecurityException) {
+            emptySet()
         } catch (_: Throwable) {
             emptySet()
         }

@@ -66,14 +66,28 @@ class StorageManager(private val context: Context) {
 
     val downloadDirectory: File get() = getAstronDownloadDirectory()
 
+    private fun resolveSafeRelativeDir(baseDir: File, relativePath: String): File {
+        if (relativePath.isBlank()) return baseDir
+        val sanitizedSegments = relativePath
+            .replace('\\', '/')
+            .trim('/')
+            .split('/')
+            .map { CryptoManager.sanitizeFilename(it) }
+            .filter { it.isNotBlank() && it != "." && it != ".." }
+        if (sanitizedSegments.isEmpty()) return baseDir
+
+        val candidateDir = sanitizedSegments.fold(baseDir) { acc, seg -> File(acc, seg) }
+        val baseCanonical = baseDir.canonicalPath
+        val candidateCanonical = candidateDir.canonicalPath
+        if (candidateCanonical != baseCanonical && !candidateCanonical.startsWith(baseCanonical + File.separator)) {
+            throw SecurityException("Illegal destination relative path: $relativePath")
+        }
+        return candidateDir.also { it.mkdirs() }
+    }
+
     fun createDestinationFile(name: String, relativePath: String = ""): File {
         val baseDir = getAstronDownloadDirectory()
-        val targetDir = if (relativePath.isNotBlank()) {
-            val cleanRel = relativePath.trim('/').replace("..", "_")
-            File(baseDir, cleanRel).also { it.mkdirs() }
-        } else {
-            baseDir
-        }
+        val targetDir = resolveSafeRelativeDir(baseDir, relativePath)
         val sanitized = CryptoManager.sanitizeFilename(name)
         var file = File(targetDir, sanitized)
         var counter = 1
@@ -170,27 +184,44 @@ class StorageManager(private val context: Context) {
         } ?: throw IllegalStateException("Cannot open input stream for $uri")
 
         if (startOffset > 0) {
-            var skipped = 0L
-            val scratch = ByteArray(8192)
-            while (skipped < startOffset) {
-                val toSkip = startOffset - skipped
-                val n = stream.skip(toSkip)
-                if (n > 0) {
-                    skipped += n
-                } else {
-                    // Fallback to read when stream.skip returns 0
-                    val bytesToRead = minOf(scratch.size.toLong(), toSkip).toInt()
-                    val bytesRead = stream.read(scratch, 0, bytesToRead)
-                    if (bytesRead == -1) break
-                    skipped += bytesRead
-                }
-            }
-            if (skipped < startOffset) {
-                try { stream.close() } catch (_: Exception) {}
-                throw java.io.EOFException("Cannot skip to requested offset: requested $startOffset, only reached $skipped")
-            }
+            skipFully(stream, startOffset)
         }
         return stream
+    }
+
+    /**
+     * Opens an InputStream at [startOffset] from either a local file path or Android URI.
+     */
+    fun openItemInputStreamAtOffset(item: TransferItem, startOffset: Long = 0L): InputStream {
+        val localFile = item.realFilePath?.let { File(it) }?.takeIf { it.exists() }
+        if (localFile != null) {
+            val stream = localFile.inputStream()
+            if (startOffset > 0L) skipFully(stream, startOffset)
+            return stream
+        }
+        val parsedUri = item.uri ?: Uri.parse(item.uriString)
+        return openInputStreamAtOffset(parsedUri, startOffset)
+    }
+
+    private fun skipFully(stream: InputStream, startOffset: Long) {
+        var skipped = 0L
+        val scratch = ByteArray(8192)
+        while (skipped < startOffset) {
+            val toSkip = startOffset - skipped
+            val n = stream.skip(toSkip)
+            if (n > 0) {
+                skipped += n
+            } else {
+                val bytesToRead = minOf(scratch.size.toLong(), toSkip).toInt()
+                val bytesRead = stream.read(scratch, 0, bytesToRead)
+                if (bytesRead == -1) break
+                skipped += bytesRead
+            }
+        }
+        if (skipped < startOffset) {
+            try { stream.close() } catch (_: Exception) {}
+            throw java.io.EOFException("Cannot skip to requested offset: requested $startOffset, only reached $skipped")
+        }
     }
 
     /**
@@ -205,13 +236,7 @@ class StorageManager(private val context: Context) {
     ): File = withContext(Dispatchers.IO) {
         val baseDir = getAstronDownloadDirectory()
         val sanitizedName = CryptoManager.sanitizeFilename(rawName)
-        
-        val targetDir = if (relativePath.isNotBlank()) {
-            val cleanRel = relativePath.trim('/').replace("..", "_")
-            File(baseDir, cleanRel).also { it.mkdirs() }
-        } else {
-            baseDir
-        }
+        val targetDir = resolveSafeRelativeDir(baseDir, relativePath)
 
         var candidate = File(targetDir, sanitizedName)
 

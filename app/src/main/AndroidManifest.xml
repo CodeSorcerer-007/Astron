@@ -61,8 +61,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Package Visibility Queries to list installed applications for direct APK sharing -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
+    <!-- Package Visibility Queries to list installed launcher applications & open received files -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -76,7 +75,9 @@
 
     <application
         android:name=".AstronApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -154,6 +155,19 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
+        </service>
+
+        <!-- NFC Host Card Emulation (HCE) Type 4 Tag Service for Modern Android Tap-to-Pair -->
+        <service
+            android:name=".core.nfc.AstronNfcHceService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.cardemulation.host_apdu_service"
+                android:resource="@xml/aid_list" />
         </service>
 
         <!-- FileProvider for Secure File Opening and System Sharing -->

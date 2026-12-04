@@ -1,6 +1,8 @@
 package com.astron.app.ui.screens.settings
 
-import androidx.compose.foundation.Image
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,12 +21,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
@@ -52,21 +57,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.astron.app.BuildConfig
 import com.astron.app.R
 import com.astron.app.core.model.TransferPriority
+import com.astron.app.core.nfc.NfcManager
+import com.astron.app.core.util.LocalHapticEngine
 import com.astron.app.core.util.NetworkUtils
+import com.astron.app.data.PreferencesRepository
+import com.astron.app.ui.components.AstronBrandMark
 import com.astron.app.ui.components.CosmicStarfield
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
+import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
-import com.astron.app.ui.theme.ElectricBlue
-import com.astron.app.ui.theme.SurfaceHover
+import com.astron.app.ui.theme.LocalAstronColors
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.SurfaceSubtle
 import com.astron.app.ui.theme.TextPrimary
@@ -84,54 +97,62 @@ fun SettingsScreen(
     val haptics by viewModel.hapticsEnabled.collectAsState()
     val soundEnabled by viewModel.soundEnabled.collectAsState()
     val darkMode by viewModel.darkMode.collectAsState()
+    val relayHost by viewModel.relayHost.collectAsState()
+    val relayPort by viewModel.relayPort.collectAsState()
 
-    val hapticEngine = com.astron.app.core.util.LocalHapticEngine.current
+    val isDark = LocalAstronColors.current.isDark
+    val accent = CosmicAccent
+    val hapticEngine = LocalHapticEngine.current
     val switchColors = SwitchDefaults.colors(
         checkedThumbColor = Color.White,
         checkedTrackColor = CosmicCyan,
         checkedBorderColor = CosmicCyan,
-        uncheckedThumbColor = if (com.astron.app.ui.theme.LocalAstronColors.current.isDark) ElectricBlue else Color(0xFF64748B),
-        uncheckedTrackColor = if (com.astron.app.ui.theme.LocalAstronColors.current.isDark) Color(0xFF162036) else Color(0xFFE2E8F0),
-        uncheckedBorderColor = if (com.astron.app.ui.theme.LocalAstronColors.current.isDark) CosmicCyan.copy(alpha = 0.5f) else Color(0xFF94A3B8)
+        uncheckedThumbColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF64748B),
+        uncheckedTrackColor = if (isDark) Color(0xFF162036) else Color(0xFFE2E8F0),
+        uncheckedBorderColor = if (isDark) accent.copy(alpha = 0.55f) else Color(0xFF94A3B8)
     )
 
     var showNameDialog by remember { mutableStateOf(false) }
     var editNameText by remember { mutableStateOf(deviceName) }
 
     var showPriorityDialog by remember { mutableStateOf(false) }
+    var showRelayDialog by remember { mutableStateOf(false) }
+    var editRelayHost by remember { mutableStateOf(relayHost) }
+    var editRelayPort by remember { mutableStateOf(relayPort.toString()) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
 
     val localIp = NetworkUtils.getLocalIpAddress()
 
-    Scaffold(
-        containerColor = CanvasLight,
-        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings", color = TextPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextPrimary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = CanvasLight)
-            )
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            CosmicStarfield(starCount = 25)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CanvasLight)
+    ) {
+        CosmicStarfield(starCount = 25)
 
+        Scaffold(
+            containerColor = Color.Transparent,
+            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+            topBar = {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.nav_settings), color = TextPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.btn_back),
+                                tint = TextPrimary
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                )
+            }
+        ) { padding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(padding)
                     .padding(horizontal = 20.dp)
                     .verticalScroll(rememberScrollState())
             ) {
@@ -140,7 +161,7 @@ fun SettingsScreen(
             // SECTION 1: DEVICE IDENTITY
             Text(
                 text = "Device Identity",
-                color = CosmicCyan,
+                color = accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
@@ -153,7 +174,7 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .background(SurfaceLight)
                     .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
-                    .clickable {
+                    .clickable(role = Role.Button) {
                         editNameText = deviceName
                         showNameDialog = true
                     }
@@ -166,14 +187,14 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         deviceName,
-                        color = CosmicCyan,
+                        color = accent,
                         fontSize = 13.sp,
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Icon(Icons.Default.Edit, contentDescription = "Edit Name", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Edit, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -181,7 +202,7 @@ fun SettingsScreen(
             // SECTION 2: TRANSFER PREFERENCES
             Text(
                 text = "Transfer Strategy",
-                color = CosmicCyan,
+                color = accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
@@ -195,7 +216,7 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .background(SurfaceLight)
                     .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
-                    .clickable { showPriorityDialog = true }
+                    .clickable(role = Role.Button) { showPriorityDialog = true }
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -205,14 +226,14 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         transferPriority.title,
-                        color = CosmicCyan,
+                        color = accent,
                         fontSize = 13.sp,
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Icon(Icons.Default.Speed, contentDescription = "Transfer Priority", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Speed, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -224,30 +245,77 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .background(SurfaceLight)
                     .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
+                    .toggleable(
+                        value = autoAccept,
+                        role = Role.Switch,
+                        onValueChange = {
+                            hapticEngine?.click()
+                            viewModel.setAutoAcceptTrusted(it)
+                        }
+                    )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Auto-Accept Transfers", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text("Skip confirmation prompt for incoming transfers", color = TextSecondary, fontSize = 12.sp)
                 }
                 Switch(
                     checked = autoAccept,
-                    onCheckedChange = { 
-                        hapticEngine?.click()
-                        viewModel.setAutoAcceptTrusted(it) 
-                    },
+                    onCheckedChange = null,
                     colors = switchColors
                 )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // SECTION 3: SYSTEM & FEEDBACK
+            // SECTION 3: REMOTE INTERNET RELAY
+            Text(
+                text = stringResource(R.string.settings_section_relay),
+                color = accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SurfaceLight)
+                    .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
+                    .clickable(role = Role.Button) {
+                        editRelayHost = relayHost
+                        editRelayPort = relayPort.toString()
+                        showRelayDialog = true
+                    }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(stringResource(R.string.settings_relay_endpoint), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (relayHost.isNotBlank()) "$relayHost:$relayPort"
+                        else stringResource(R.string.settings_relay_unset),
+                        color = if (relayHost.isNotBlank()) accent else TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(Icons.Default.Cloud, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // SECTION 4: SYSTEM & FEEDBACK
             Text(
                 text = "Interaction",
-                color = CosmicCyan,
+                color = accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
@@ -261,20 +329,25 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .background(SurfaceLight)
                     .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
+                    .toggleable(
+                        value = darkMode,
+                        role = Role.Switch,
+                        onValueChange = {
+                            hapticEngine?.click()
+                            viewModel.setDarkMode(it)
+                        }
+                    )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Dark Theme", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("OLED high-contrast dark aesthetic", color = TextSecondary, fontSize = 12.sp)
+                    Text("Cosmic Obsidian high-contrast dark theme", color = TextSecondary, fontSize = 12.sp)
                 }
                 Switch(
                     checked = darkMode,
-                    onCheckedChange = { 
-                        hapticEngine?.click()
-                        viewModel.setDarkMode(it) 
-                    },
+                    onCheckedChange = null,
                     colors = switchColors
                 )
             }
@@ -288,20 +361,25 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .background(SurfaceLight)
                     .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
+                    .toggleable(
+                        value = haptics,
+                        role = Role.Switch,
+                        onValueChange = {
+                            hapticEngine?.click()
+                            viewModel.setHapticsEnabled(it)
+                        }
+                    )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Haptic Feedback", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text("Tactile vibrations on connect & completion", color = TextSecondary, fontSize = 12.sp)
                 }
                 Switch(
                     checked = haptics,
-                    onCheckedChange = { 
-                        hapticEngine?.click()
-                        viewModel.setHapticsEnabled(it) 
-                    },
+                    onCheckedChange = null,
                     colors = switchColors
                 )
             }
@@ -315,30 +393,35 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .background(SurfaceLight)
                     .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
+                    .toggleable(
+                        value = soundEnabled,
+                        role = Role.Switch,
+                        onValueChange = {
+                            hapticEngine?.click()
+                            viewModel.setSoundEnabled(it)
+                        }
+                    )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Acoustic Chimes", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Synthesized audio cues on start, alert & completion", color = TextSecondary, fontSize = 12.sp)
+                    Text("Audio cues on start, alert & completion", color = TextSecondary, fontSize = 12.sp)
                 }
                 Switch(
                     checked = soundEnabled,
-                    onCheckedChange = { 
-                        hapticEngine?.click()
-                        viewModel.setSoundEnabled(it) 
-                    },
+                    onCheckedChange = null,
                     colors = switchColors
                 )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // SECTION 4: ADVANCED DIAGNOSTICS
+            // SECTION 5: ADVANCED DIAGNOSTICS
             Text(
                 text = "Advanced",
-                color = CosmicCyan,
+                color = accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
@@ -351,39 +434,102 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .background(SurfaceLight)
                     .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
-                    .clickable { showDiagnosticsDialog = true }
+                    .clickable(role = Role.Button) { showDiagnosticsDialog = true }
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Connection Diagnostics", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(2.dp))
                     Text("Inspect network interfaces, IP addresses & socket state", color = TextSecondary, fontSize = 12.sp)
                 }
-                Icon(Icons.Default.BugReport, contentDescription = "Connection Diagnostics", tint = CosmicCyan, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.BugReport, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
             }
 
             Spacer(modifier = Modifier.height(30.dp))
 
-            // Version info footer
+            // Version info footer with shared circularly framed emblem
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.astron_logo),
-                    contentDescription = "Astron Logo",
-                    modifier = Modifier.size(44.dp)
-                )
+                AstronBrandMark(size = 48.dp)
                 Spacer(modifier = Modifier.height(10.dp))
-                Text("Astron v${BuildConfig.VERSION_NAME}", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text("Local-First • Encrypted • Zero Cloud Storage", color = TextSecondary.copy(alpha = 0.6f), fontSize = 11.sp)
+                Text("Astron v${BuildConfig.VERSION_NAME}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Local-First • Encrypted • Zero Cloud", color = TextSecondary, fontSize = 11.sp)
             }
 
             Spacer(modifier = Modifier.height(24.dp))
             }
         }
+    }
+
+    // Relay Endpoint Dialog
+    if (showRelayDialog) {
+        AlertDialog(
+            onDismissRequest = { showRelayDialog = false },
+            title = { Text(stringResource(R.string.settings_relay_dialog_title), color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = editRelayHost,
+                        onValueChange = { editRelayHost = it },
+                        label = { Text(stringResource(R.string.settings_relay_host_label)) },
+                        placeholder = { Text("relay.example.com") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = BorderLight
+                        )
+                    )
+                    OutlinedTextField(
+                        value = editRelayPort,
+                        onValueChange = { input -> editRelayPort = input.filter { it.isDigit() }.take(5) },
+                        label = { Text(stringResource(R.string.settings_relay_port_label)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = BorderLight
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val parsedPort = editRelayPort.toIntOrNull()?.coerceIn(1, 65535)
+                            ?: PreferencesRepository.DEFAULT_RELAY_PORT
+                        viewModel.updateRelayEndpoint(editRelayHost.trim(), parsedPort)
+                        showRelayDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CosmicCyan, contentColor = Color.White)
+                ) {
+                    Text(stringResource(R.string.settings_save), color = Color.White)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (relayHost.isNotBlank()) {
+                        TextButton(onClick = {
+                            viewModel.updateRelayEndpoint("", PreferencesRepository.DEFAULT_RELAY_PORT)
+                            showRelayDialog = false
+                        }) {
+                            Text(stringResource(R.string.settings_relay_clear), color = TextSecondary)
+                        }
+                    }
+                    TextButton(onClick = { showRelayDialog = false }) {
+                        Text(stringResource(R.string.btn_cancel), color = TextSecondary)
+                    }
+                }
+            },
+            containerColor = SurfaceLight
+        )
     }
 
     // Edit Name Dialog
@@ -438,8 +584,8 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (priority == transferPriority) CosmicCyan.copy(alpha = 0.1f) else SurfaceSubtle)
-                                .clickable {
+                                .background(if (priority == transferPriority) accent.copy(alpha = 0.14f) else SurfaceSubtle)
+                                .clickable(role = Role.RadioButton) {
                                     viewModel.updateTransferPriority(priority)
                                     showPriorityDialog = false
                                 }
@@ -452,7 +598,7 @@ fun SettingsScreen(
                                 Text(priority.description, color = TextSecondary, fontSize = 11.sp)
                             }
                             if (priority == transferPriority) {
-                                Icon(Icons.Default.Check, contentDescription = "Selected", tint = CosmicCyan, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Check, contentDescription = "Selected", tint = accent, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -461,27 +607,41 @@ fun SettingsScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showPriorityDialog = false }) {
-                    Text("Close", color = TextSecondary)
+                    Text(stringResource(R.string.btn_close), color = TextSecondary)
                 }
             },
             containerColor = SurfaceLight
         )
     }
 
-    // Diagnostics Dialog
+    // Diagnostics Dialog (live hardware & engine state)
     if (showDiagnosticsDialog) {
+        val diagContext = LocalContext.current
+        val caps = remember(localIp) { com.astron.app.transport.CapabilityDetector.refresh(diagContext) }
+        val activeWebDrop = com.astron.app.transport.webdrop.WebDropServer.activeInstance?.displayUrl
+        val baseChunkKb = com.astron.app.transport.lan.LanTransport.getChunkBufferSize(transferPriority) / 1024
+        val hceSupported = remember { NfcManager.isHceSupported(diagContext) }
+        val staApConcurrent = remember {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val wm = diagContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                runCatching { wm?.isStaApConcurrencySupported ?: false }.getOrDefault(false)
+            } else false
+        }
         AlertDialog(
             onDismissRequest = { showDiagnosticsDialog = false },
             title = { Text("Connection Diagnostics", color = TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("IPv4 Address: ${localIp ?: "None (Offline)"}", color = CosmicCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text("LAN Port: 52737 (TCP)", color = TextSecondary, fontSize = 13.sp)
-                    Text("Web Drop Port: 8080 (HTTP)", color = TextSecondary, fontSize = 13.sp)
-                    Text("Chunk Buffer Size: 128 KB", color = TextSecondary, fontSize = 13.sp)
+                    Text("IPv4 Address: ${localIp ?: "None (Offline)"}", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Network Interface: ${caps.networkType.name}", color = TextSecondary, fontSize = 13.sp)
+                    Text("LAN Port: 52737 (TCP • ECDH P-256)", color = TextSecondary, fontSize = 13.sp)
+                    Text("Web Drop: ${activeWebDrop ?: "Inactive (starts in Web Drop)"}", color = TextSecondary, fontSize = 13.sp)
+                    Text("Relay Server: ${if (relayHost.isNotBlank()) "$relayHost:$relayPort" else "Unconfigured"}", color = TextSecondary, fontSize = 13.sp)
+                    Text("Base Chunk Size: $baseChunkKb KB (${transferPriority.title})", color = TextSecondary, fontSize = 13.sp)
                     Text("Encryption: AES-256-GCM (128-bit Tag)", color = TextSecondary, fontSize = 13.sp)
-                    Text("Integrity: SHA-256 Checksum", color = TextSecondary, fontSize = 13.sp)
-                    Text("Optical Transport: Light Drop v1.0 (CameraX)", color = TextSecondary, fontSize = 13.sp)
+                    Text("Integrity: SHA-256 Checksum Verification", color = TextSecondary, fontSize = 13.sp)
+                    Text("STA+AP Hotspot: ${if (staApConcurrent) "Concurrent" else "Exclusive Radio"} • HCE NFC: $hceSupported", color = TextSecondary, fontSize = 13.sp)
+                    Text("Hardware: Direct=${caps.hasWifiDirect} • Aware=${caps.hasWifiAware} • BLE=${caps.hasBle}", color = TextSecondary, fontSize = 13.sp)
                 }
             },
             confirmButton = {
@@ -489,7 +649,7 @@ fun SettingsScreen(
                     onClick = { showDiagnosticsDialog = false },
                     colors = ButtonDefaults.buttonColors(containerColor = CosmicCyan, contentColor = Color.White)
                 ) {
-                    Text("Done", color = Color.White)
+                    Text(stringResource(R.string.btn_done), color = Color.White)
                 }
             },
             containerColor = SurfaceLight

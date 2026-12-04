@@ -30,3 +30,11 @@
 -keep @dagger.hilt.android.lifecycle.HiltViewModel class * extends androidx.lifecycle.ViewModel {
     <init>(...);
 }
+
+# Android manifest components & NFC HCE service
+-keep class com.astron.app.core.nfc.AstronNfcHceService { *; }
+-keep class com.astron.app.service.** { *; }
+
+# Keep domain models & Room entities cleanly across R8 minification
+-keep class com.astron.app.core.model.** { *; }
+-keep class com.astron.app.data.db.** { *; }

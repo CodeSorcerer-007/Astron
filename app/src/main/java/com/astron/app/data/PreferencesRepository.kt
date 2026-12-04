@@ -5,6 +5,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.astron.app.core.model.TransferPriority
@@ -21,13 +22,18 @@ private val Context.dataStore by preferencesDataStore(
 
 class PreferencesRepository(private val context: Context) {
 
+    companion object {
+        const val DEFAULT_RELAY_PORT = 443
+    }
+
     private val KEY_DEVICE_NAME = stringPreferencesKey("device_name")
     private val KEY_TRANSFER_PRIORITY = stringPreferencesKey("transfer_priority")
     private val KEY_AUTO_ACCEPT_TRUSTED = booleanPreferencesKey("auto_accept_trusted")
     private val KEY_HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
     private val KEY_DARK_MODE = booleanPreferencesKey("dark_mode")
-
     private val KEY_SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
+    private val KEY_RELAY_HOST = stringPreferencesKey("relay_host")
+    private val KEY_RELAY_PORT = intPreferencesKey("relay_port")
 
     val deviceNameFlow: Flow<String> = context.dataStore.data
         .catch { exception ->
@@ -82,6 +88,22 @@ class PreferencesRepository(private val context: Context) {
             prefs[KEY_DARK_MODE] ?: false
         }
 
+    val relayHostFlow: Flow<String> = context.dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { prefs ->
+            prefs[KEY_RELAY_HOST]?.trim() ?: ""
+        }
+
+    val relayPortFlow: Flow<Int> = context.dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { prefs ->
+            prefs[KEY_RELAY_PORT] ?: 443
+        }
+
     suspend fun setDeviceName(name: String) {
         context.dataStore.edit { prefs ->
             prefs[KEY_DEVICE_NAME] = name.trim()
@@ -115,6 +137,19 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setDarkMode(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[KEY_DARK_MODE] = enabled
+        }
+    }
+
+    suspend fun setRelayEndpoint(host: String, port: Int) {
+        context.dataStore.edit { prefs ->
+            val trimmed = host.trim()
+            if (trimmed.isBlank()) {
+                prefs.remove(KEY_RELAY_HOST)
+                prefs.remove(KEY_RELAY_PORT)
+            } else {
+                prefs[KEY_RELAY_HOST] = trimmed
+                prefs[KEY_RELAY_PORT] = port.coerceIn(1, 65535)
+            }
         }
     }
 }

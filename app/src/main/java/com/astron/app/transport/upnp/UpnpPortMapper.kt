@@ -84,6 +84,20 @@ class UpnpPortMapper @Inject constructor(
             return xml.substring(start + openTag.length, end).trim()
         }
 
+        fun extractWanControlUrl(xml: String): String? {
+            val serviceRegex = Regex("<service>(.*?)</service>", RegexOption.DOT_MATCHES_ALL)
+            for (match in serviceRegex.findAll(xml)) {
+                val block = match.groupValues[1]
+                val st = extractXmlTag(block, "serviceType") ?: continue
+                if (st.contains("WANIPConnection", ignoreCase = true) ||
+                    st.contains("WANPPPConnection", ignoreCase = true)
+                ) {
+                    extractXmlTag(block, "controlURL")?.let { return it }
+                }
+            }
+            return extractXmlTag(xml, "controlURL")
+        }
+
         fun resolveControlUrl(baseUrl: URL, controlTag: String): String {
             val cleanTag = controlTag.trim()
             return if (cleanTag.startsWith("http://") || cleanTag.startsWith("https://")) {
@@ -208,7 +222,7 @@ class UpnpPortMapper @Inject constructor(
         try {
             val url = URL(descriptionUrl)
             val xml = fetchHttpOverSocket(descriptionUrl, timeoutMs = 2500) ?: return null
-            val controlTag = extractXmlTag(xml, "controlURL") ?: return null
+            val controlTag = extractWanControlUrl(xml) ?: return null
             return resolveControlUrl(url, controlTag)
         } catch (_: Exception) {
             return null
