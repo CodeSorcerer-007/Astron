@@ -99,6 +99,7 @@ fun SettingsScreen(
     val darkMode by viewModel.darkMode.collectAsState()
     val relayHost by viewModel.relayHost.collectAsState()
     val relayPort by viewModel.relayPort.collectAsState()
+    val relayUseTls by viewModel.relayUseTls.collectAsState()
 
     val isDark = LocalAstronColors.current.isDark
     val accent = CosmicAccent
@@ -119,6 +120,7 @@ fun SettingsScreen(
     var showRelayDialog by remember { mutableStateOf(false) }
     var editRelayHost by remember { mutableStateOf(relayHost) }
     var editRelayPort by remember { mutableStateOf(relayPort.toString()) }
+    var editRelayUseTls by remember { mutableStateOf(relayUseTls) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
 
     val localIp = NetworkUtils.getLocalIpAddress()
@@ -289,6 +291,7 @@ fun SettingsScreen(
                     .clickable(role = Role.Button) {
                         editRelayHost = relayHost
                         editRelayPort = relayPort.toString()
+                        editRelayUseTls = relayUseTls
                         showRelayDialog = true
                     }
                     .padding(16.dp),
@@ -299,8 +302,11 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_relay_endpoint), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (relayHost.isNotBlank()) "$relayHost:$relayPort"
-                        else stringResource(R.string.settings_relay_unset),
+                        text = if (relayHost.isNotBlank()) {
+                            "${if (relayUseTls) "wss" else "ws"}://$relayHost:$relayPort"
+                        } else {
+                            stringResource(R.string.settings_relay_unset)
+                        },
                         color = if (relayHost.isNotBlank()) accent else TextSecondary,
                         fontSize = 12.sp,
                         maxLines = 2,
@@ -498,6 +504,30 @@ fun SettingsScreen(
                             unfocusedBorderColor = BorderLight
                         )
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceSubtle)
+                            .toggleable(
+                                value = editRelayUseTls,
+                                role = Role.Switch,
+                                onValueChange = { editRelayUseTls = it }
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Use TLS (wss://)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Recommended for WAN relays", color = TextSecondary, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = editRelayUseTls,
+                            onCheckedChange = null,
+                            colors = switchColors
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -505,7 +535,7 @@ fun SettingsScreen(
                     onClick = {
                         val parsedPort = editRelayPort.toIntOrNull()?.coerceIn(1, 65535)
                             ?: PreferencesRepository.DEFAULT_RELAY_PORT
-                        viewModel.updateRelayEndpoint(editRelayHost.trim(), parsedPort)
+                        viewModel.updateRelayEndpoint(editRelayHost.trim(), parsedPort, editRelayUseTls)
                         showRelayDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = CosmicCyan, contentColor = Color.White)
@@ -517,7 +547,7 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (relayHost.isNotBlank()) {
                         TextButton(onClick = {
-                            viewModel.updateRelayEndpoint("", PreferencesRepository.DEFAULT_RELAY_PORT)
+                            viewModel.updateRelayEndpoint("", PreferencesRepository.DEFAULT_RELAY_PORT, true)
                             showRelayDialog = false
                         }) {
                             Text(stringResource(R.string.settings_relay_clear), color = TextSecondary)
@@ -616,32 +646,22 @@ fun SettingsScreen(
 
     // Diagnostics Dialog (live hardware & engine state)
     if (showDiagnosticsDialog) {
-        val diagContext = LocalContext.current
-        val caps = remember(localIp) { com.astron.app.transport.CapabilityDetector.refresh(diagContext) }
-        val activeWebDrop = com.astron.app.transport.webdrop.WebDropServer.activeInstance?.displayUrl
-        val baseChunkKb = com.astron.app.transport.lan.LanTransport.getChunkBufferSize(transferPriority) / 1024
-        val hceSupported = remember { NfcManager.isHceSupported(diagContext) }
-        val staApConcurrent = remember {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val wm = diagContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                runCatching { wm?.isStaApConcurrencySupported ?: false }.getOrDefault(false)
-            } else false
+        val relayEndpointLabel = if (relayHost.isNotBlank()) {
+            "${if (relayUseTls) "wss" else "ws"}://$relayHost:$relayPort"
+        } else {
+            ""
         }
         AlertDialog(
             onDismissRequest = { showDiagnosticsDialog = false },
             title = { Text("Connection Diagnostics", color = TextPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("IPv4 Address: ${localIp ?: "None (Offline)"}", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text("Network Interface: ${caps.networkType.name}", color = TextSecondary, fontSize = 13.sp)
-                    Text("LAN Port: 52737 (TCP • ECDH P-256)", color = TextSecondary, fontSize = 13.sp)
-                    Text("Web Drop: ${activeWebDrop ?: "Inactive (starts in Web Drop)"}", color = TextSecondary, fontSize = 13.sp)
-                    Text("Relay Server: ${if (relayHost.isNotBlank()) "$relayHost:$relayPort" else "Unconfigured"}", color = TextSecondary, fontSize = 13.sp)
-                    Text("Base Chunk Size: $baseChunkKb KB (${transferPriority.title})", color = TextSecondary, fontSize = 13.sp)
-                    Text("Encryption: AES-256-GCM (128-bit Tag)", color = TextSecondary, fontSize = 13.sp)
-                    Text("Integrity: SHA-256 Checksum Verification", color = TextSecondary, fontSize = 13.sp)
-                    Text("STA+AP Hotspot: ${if (staApConcurrent) "Concurrent" else "Exclusive Radio"} • HCE NFC: $hceSupported", color = TextSecondary, fontSize = 13.sp)
-                    Text("Hardware: Direct=${caps.hasWifiDirect} • Aware=${caps.hasWifiAware} • BLE=${caps.hasBle}", color = TextSecondary, fontSize = 13.sp)
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    com.astron.app.ui.screens.home.components.LiveDiagnosticsList(
+                        deviceName = deviceName,
+                        localIp = localIp,
+                        relayEndpoint = relayEndpointLabel,
+                        transferPriority = transferPriority
+                    )
                 }
             },
             confirmButton = {

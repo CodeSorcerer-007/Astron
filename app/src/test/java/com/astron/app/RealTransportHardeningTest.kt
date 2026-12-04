@@ -440,4 +440,143 @@ class RealTransportHardeningTest {
         val tampered = reconstructed.copyOf().apply { this[0] = (this[0].toInt() xor 0xFF).toByte() }
         assertFalse(session.verifyReconstructedSha256(tampered))
     }
+
+    @Test
+    fun testRealLanTransportRejectsPlaintextManifestAfterEcdhHandshake() = runBlocking {
+        val ctx = createDummyContext()
+        val rxDir = tempFolder.newFolder("lan_rx_plain_manifest")
+        val rxStorage = StorageManager(ctx).apply { customDownloadDirectory = rxDir }
+        val receiver = LanTransport(ctx, rxStorage)
+
+        val serverListening = CompletableDeferred<Int>()
+        val cancelServer = AtomicBoolean(false)
+        val serverJob = launch(Dispatchers.IO) {
+            receiver.startReceiverServer(
+                port = 0,
+                onIncomingRequest = { true },
+                onProgress = { _, _, _ -> },
+                onFileCompleted = { _, _, _ -> },
+                isCancelled = { cancelServer.get() },
+                onServerListening = { port -> serverListening.complete(port) }
+            )
+        }
+
+        try {
+            val port = withTimeout(5_000) { serverListening.await() }
+            val rejected = async(Dispatchers.IO) {
+                Socket("127.0.0.1", port).use { socket ->
+                    socket.soTimeout = 3000
+                    val outStream = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                    val inStream = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                    val senderKeys = CryptoManager.generateEcKeyPair()
+                    val senderPub = CryptoManager.exportPublicKey(senderKeys.public)
+
+                    outStream.writeByte(LanTransport.OP_HANDSHAKE_ECDH_REQ.toInt())
+                    outStream.writeUTF("plain-manifest-session")
+                    outStream.writeUTF("Attacker")
+                    outStream.writeInt(senderPub.size)
+                    outStream.write(senderPub)
+                    outStream.flush()
+
+                    assertEquals(LanTransport.OP_HANDSHAKE_ECDH_RESP, inStream.readByte())
+                    val peerLen = inStream.readInt()
+                    inStream.readFully(ByteArray(peerLen))
+
+                    // Attempt plaintext OP_MANIFEST downgrade instead of OP_MANIFEST_ENC
+                    val fakeManifest = "{\"sessionId\":\"plain-manifest-session\"}".toByteArray(Charsets.UTF_8)
+                    outStream.writeByte(LanTransport.OP_MANIFEST.toInt())
+                    outStream.writeInt(fakeManifest.size)
+                    outStream.write(fakeManifest)
+                    outStream.flush()
+
+                    try {
+                        inStream.readByte()
+                        false
+                    } catch (_: Exception) {
+                        true
+                    }
+                }
+            }
+            assertTrue("Receiver must reject unencrypted OP_MANIFEST downgrade", withTimeout(5_000) { rejected.await() })
+        } finally {
+            cancelServer.set(true)
+            receiver.stopReceiverServer()
+            serverJob.cancel()
+        }
+    }
+
+    @Test
+    fun testRealLanTransportDeletesStagingAndSkipsCommitOnShaMismatch() = runBlocking {
+        val ctx = createDummyContext()
+        val rxDir = tempFolder.newFolder("lan_rx_bad_sha")
+        val txDir = tempFolder.newFolder("lan_tx_bad_sha")
+        val rxStorage = StorageManager(ctx).apply { customDownloadDirectory = rxDir }
+        val txStorage = StorageManager(ctx).apply { customDownloadDirectory = txDir }
+
+        val receiver = LanTransport(ctx, rxStorage)
+        val sender = LanTransport(ctx, txStorage)
+
+        val payloadBytes = ByteArray(32 * 1024).also { Random(44L).nextBytes(it) }
+        val sourceFile = File(txDir, "tamper_check.bin").apply { writeBytes(payloadBytes) }
+        val wrongSha = "0".repeat(64)
+
+        val item = TransferItem(
+            id = "badsha-1",
+            name = sourceFile.name,
+            size = sourceFile.length(),
+            mimeType = "application/octet-stream",
+            realFilePath = sourceFile.absolutePath,
+            checksumSha256 = wrongSha
+        )
+        val manifest = TransferManifest(
+            sessionId = "badsha-session",
+            senderDeviceId = "sender",
+            senderDeviceName = "Sender",
+            totalFiles = 1,
+            totalBytes = sourceFile.length(),
+            items = listOf(ManifestItem(id = item.id, name = item.name, size = item.size, mimeType = item.mimeType, checksumSha256 = wrongSha))
+        )
+
+        val serverListening = CompletableDeferred<Int>()
+        val transferDone = CompletableDeferred<Boolean>()
+        val verifiedMap = ConcurrentHashMap<String, Boolean>()
+        val reportedFiles = ConcurrentHashMap<String, File>()
+        val cancelServer = AtomicBoolean(false)
+
+        val serverJob = launch(Dispatchers.IO) {
+            receiver.startReceiverServer(
+                port = 0,
+                onIncomingRequest = { true },
+                onProgress = { _, _, _ -> },
+                onFileCompleted = { fileId, file, isVerified ->
+                    reportedFiles[fileId] = file
+                    verifiedMap[fileId] = isVerified
+                },
+                onTransferCompleted = { transferDone.complete(true) },
+                isCancelled = { cancelServer.get() },
+                onServerListening = { port -> serverListening.complete(port) }
+            )
+        }
+
+        try {
+            val port = withTimeout(5_000) { serverListening.await() }
+            sender.sendFiles(
+                peer = PeerDevice(id = "rx", name = "Rx", hostAddress = "127.0.0.1", port = port),
+                manifest = manifest,
+                items = listOf(item),
+                onProgress = { _, _, _ -> },
+                onFileVerified = {},
+                isCancelled = { false }
+            )
+            withTimeout(5_000) { transferDone.await() }
+            assertEquals(false, verifiedMap[item.id])
+            val finalFile = reportedFiles[item.id]!!
+            assertFalse("Corrupted file must not be committed to final destination", finalFile.exists())
+            assertFalse("Staging .astron_tmp must be deleted on checksum mismatch", rxStorage.getStagingFile(finalFile).exists())
+        } finally {
+            cancelServer.set(true)
+            receiver.stopReceiverServer()
+            serverJob.cancel()
+        }
+    }
 }

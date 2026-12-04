@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
 import kotlin.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
@@ -224,7 +226,7 @@ private fun ImagePreview(item: TransferItem) {
 @Composable
 private fun VideoPreview(item: TransferItem) {
     val context = LocalContext.current
-    val targetUri: Uri? = item.uri ?: item.realFilePath?.let { Uri.fromFile(File(it)) } ?: if (item.uriString.isNotBlank()) Uri.parse(item.uriString) else null
+    val targetUri: Uri? = item.uri ?: item.realFilePath?.let { Uri.fromFile(File(it)) } ?: if (item.uriString.isNotBlank()) item.uriString.toUri() else null
 
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
@@ -263,11 +265,11 @@ private fun VideoPreview(item: TransferItem) {
 @Composable
 private fun AudioPreview(item: TransferItem) {
     val context = LocalContext.current
-    val targetUri: Uri? = item.uri ?: item.realFilePath?.let { Uri.fromFile(File(it)) } ?: if (item.uriString.isNotBlank()) Uri.parse(item.uriString) else null
+    val targetUri: Uri? = item.uri ?: item.realFilePath?.let { Uri.fromFile(File(it)) } ?: if (item.uriString.isNotBlank()) item.uriString.toUri() else null
 
     var isPlaying by remember { mutableStateOf(false) }
-    var durationMs by remember { mutableStateOf(0L) }
-    var currentPositionMs by remember { mutableStateOf(0L) }
+    var durationMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var currentPositionMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
 
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
@@ -378,12 +380,12 @@ private fun formatPreviewDuration(ms: Long): String {
 private fun PdfPreview(item: TransferItem) {
     val context = LocalContext.current
     var firstPageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var pageCount by remember { mutableStateOf(0) }
+    var pageCount by remember { androidx.compose.runtime.mutableIntStateOf(0) }
 
     LaunchedEffect(item) {
         withContext(Dispatchers.IO) {
             try {
-                val targetUri = item.uri ?: if (item.uriString.isNotBlank()) Uri.parse(item.uriString) else null
+                val targetUri = item.uri ?: if (item.uriString.isNotBlank()) item.uriString.toUri() else null
                 val targetPath = item.realFilePath
 
                 val pfd: ParcelFileDescriptor? = if (targetUri != null && targetUri.scheme == "content") {
@@ -399,7 +401,7 @@ private fun PdfPreview(item: TransferItem) {
                     pageCount = renderer.pageCount
                     if (pageCount > 0) {
                         val page = renderer.openPage(0)
-                        val bmp = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
+                        val bmp = createBitmap(page.width, page.height)
                         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         page.close()
                         firstPageBitmap = bmp
@@ -506,7 +508,7 @@ private fun ApkPreview(item: TransferItem) {
                         if (drawable != null) {
                             val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 112
                             val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 112
-                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            val bmp = createBitmap(w, h)
                             val canvas = android.graphics.Canvas(bmp)
                             drawable.setBounds(0, 0, canvas.width, canvas.height)
                             drawable.draw(canvas)
@@ -589,8 +591,8 @@ private fun ApkPreview(item: TransferItem) {
 private fun ZipPreview(item: TransferItem) {
     val context = LocalContext.current
     var entries by remember { mutableStateOf<List<ZipEntryInfo>>(emptyList()) }
-    var totalEntries by remember { mutableStateOf(0) }
-    var uncompressedBytes by remember { mutableStateOf(0L) }
+    var totalEntries by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var uncompressedBytes by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     var isLoading by remember { mutableStateOf(true) }
 
     LaunchedEffect(item) {

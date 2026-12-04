@@ -202,4 +202,47 @@ class ProductionHardeningTest {
         assertEquals("TWE=", Base64Compat.encodeToString("Ma".toByteArray(Charsets.US_ASCII)))
         assertEquals("TQ==", Base64Compat.encodeToString("M".toByteArray(Charsets.US_ASCII)))
     }
+
+    @Test
+    fun testStorageManagerStagingAtomicCommitAndNegativeOffsetRejection() {
+        val rootDir = tempFolder.newFolder("staging_root")
+        val storage = StorageManager(dummyContext()).apply { customDownloadDirectory = rootDir }
+
+        val target = File(rootDir, "verified_bundle.bin")
+        val staging = storage.getStagingFile(target)
+        assertEquals("verified_bundle.bin.astron_tmp", staging.name)
+
+        storage.openWriteSession(staging, 0L).use { session ->
+            val data = "AtomicAstronPayload".toByteArray(Charsets.UTF_8)
+            session.writeChunk(data, data.size)
+        }
+        assertTrue(staging.exists())
+        assertFalse(target.exists())
+
+        val committed = storage.commitStagingFile(staging, target)
+        assertTrue(committed.exists())
+        assertFalse(staging.exists())
+        assertEquals("AtomicAstronPayload", target.readText(Charsets.UTF_8))
+
+        val orphaned = File(rootDir, "stale.bin.astron_tmp").apply {
+            writeText("stale")
+            setLastModified(System.currentTimeMillis() - 48 * 60 * 60 * 1000L)
+        }
+        assertEquals(1, storage.cleanupOrphanedPartialFiles())
+        assertFalse(orphaned.exists())
+
+        var negRejected = false
+        try {
+            storage.openWriteSession(target, -1L)
+        } catch (_: IllegalArgumentException) {
+            negRejected = true
+        }
+        assertTrue("Negative offset must throw IllegalArgumentException", negRejected)
+    }
+
+    @Test
+    fun testInternetRelaySchemeDecoupledFromPort443() {
+        assertEquals("wss", InternetRelayTransport.resolveWebSocketScheme(useTls = true))
+        assertEquals("ws", InternetRelayTransport.resolveWebSocketScheme(useTls = false))
+    }
 }

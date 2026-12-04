@@ -9,11 +9,11 @@
 [![Platform](https://img.shields.io/badge/Platform-Android_7.0+_(API_24+)--36-3DDC84?style=flat-square&logo=android&logoColor=white)](https://android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Compose](https://img.shields.io/badge/Jetpack_Compose-Material_3-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
-[![Tests](https://img.shields.io/badge/Tests-165_JVM_+_8_Device_Passing_(100%25)-success?style=flat-square&logo=checkmarx&logoColor=white)](docs/TEST_REPORT.md)
+[![Tests](https://img.shields.io/badge/Tests-169_JVM_+_8_Device_Passing_(100%25)-success?style=flat-square&logo=checkmarx&logoColor=white)](docs/TEST_REPORT.md)
 [![Verification](https://img.shields.io/badge/Verification-JVM_%26_Device_Verified-brightgreen?style=flat-square&logo=security&logoColor=white)](docs/TEST_REPORT.md)
 [![Android CI](https://github.com/CodeSorcerer-007/Astron/actions/workflows/android-ci.yml/badge.svg)](https://github.com/CodeSorcerer-007/Astron/actions/workflows/android-ci.yml)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Download Release APK](https://img.shields.io/badge/Download-Release_APK_(4.7_MB)-orange?style=flat-square&logo=googleplay&logoColor=white)](apk/Astron-v1.0.0-release.apk)
+[![Download Release APK](https://img.shields.io/badge/Download-Release_APK_(4.6_MB)-orange?style=flat-square&logo=googleplay&logoColor=white)](apk/Astron-v1.0.0-release.apk)
 
 <br/>
 
@@ -59,24 +59,25 @@ Astron prioritizes local high-bandwidth links and only enables remote relay tran
 
 ### 🛡️ Security & Reliability
 
-- **End-to-End Cryptography:** Ephemeral NIST P-256 ECDH key agreement with HKDF-SHA256 session keys, authenticated AES-256-GCM chunk encryption, and constant-time token/SHA-256 comparison.
-- **Strict Network Policy:** Cleartext disabled globally (`cleartextTrafficPermitted="false"`), scoped strictly to localhost/127.0.0.1.
-- **Android 14+ Platform Compliance:** Explicit `RECEIVER_EXPORTED` flags for system broadcasts and dual `dataSync|connectedDevice` foreground service types on API 34+.
+- **End-to-End Cryptography:** Ephemeral NIST P-256 ECDH key agreement with HKDF-SHA256 session keys, AES-256-GCM encrypted `OP_MANIFEST_ENC` & chunk payloads, bounded TTL `approvedSessions`, strict negative `resumeOffset` validation, and constant-time token/SHA-256 verification.
+- **Atomic `.astron_tmp` Staging:** Incoming LAN, Relay, and WebDrop transfers stage into `.astron_tmp` files and commit atomically after SHA-256 / stream verification passes, deleting corrupt temporary files on mismatch or cancellation.
+- **Strict Network Policy & Relay TLS:** Cleartext disabled globally (`cleartextTrafficPermitted="false"`), configurable `wss://` (default on all ports) or local `ws://` WebSocket relay endpoint in Settings, and origin-scoped CORS + token-redacted WebDrop logging with honest dynamic WebCrypto capability badges.
+- **Android 14+ Platform Compliance:** Explicit `RECEIVER_EXPORTED` flags, dual `dataSync|connectedDevice` foreground service types, Android 14+ `READ_MEDIA_VISUAL_USER_SELECTED` partial media access + SAF system file picker, and `<queries>`-based `queryIntentActivities` app sharing without `QUERY_ALL_PACKAGES`.
 - **Zero-Byte Stream Synchronization:** Explicit `FILE_START`/`FILE_END` framing prevents stream offset desync on empty files over internet relays.
 - **Multicast Hybrid ARQ:** Proactive XOR parity forward error correction paired with reactive `OP_NACK` retransmissions for lossy Wi-Fi environments.
 - **Interruption Proof:** Byte offsets saved per block to Room SQLite WAL; broken transfers resume at the exact byte (`OP_FILE_RESUME`).
 - **Safe Database Migrations:** Non-destructive upgrade migrations preserve user transfer histories (`fallbackToDestructiveMigrationOnDowngrade`).
 - **Sandboxed Storage:** Strict canonical path validation prevents Zip-Slip and directory traversal (`../../`).
-- **Bounded Streaming I/O:** Streaming `CipherInputStream` and dynamic `32 KB – 512 KB` chunk buffers process files incrementally without buffering entire files in JVM heap memory.
-- **Data & Permission Hygiene:** `android:allowBackup="false"` with explicit backup/extraction exclusion rules, scoped `<queries>` instead of `QUERY_ALL_PACKAGES`, split APK (`.apks`) bundle packaging, and unified accessibility semantics (`Role.Switch` / `Role.Checkbox`).
-- **Release Hardening & CI Gate:** `0` Android Lint errors (`lintDebug`), pure-Kotlin RFC 4648 `Base64Compat` (`API 24+`), Android 14+ (`API 34+`) `PendingIntent` Quick Settings tiles, R8 code/resource shrinking, and automated GitHub Actions verification (`.github/workflows/android-ci.yml`).
+- **Bounded Streaming I/O & Main-Thread Hygiene:** Off-main-thread `Dispatchers.IO` storage/IP loading, streaming cipher buffers, and dynamic `32 KB – 512 KB` chunk buffers without buffering whole files in JVM heap.
+- **Data & Permission Hygiene:** `android:allowBackup="false"` with explicit exclusion rules, interactive Hotspot/Camera/Storage permission recovery UX, split APK (`.apks`) bundle packaging, and unified accessibility semantics (`Role.Switch` / `Role.Checkbox`).
+- **Release Hardening & CI Gate:** `0` Android Lint errors and `0` code/resource/permission warnings (`lintDebug`), pure-Kotlin RFC 4648 `Base64Compat` (`API 24+`), Android 14+ (`API 34+`) `PendingIntent` Quick Settings tiles, R8 code/resource shrinking, and automated GitHub Actions verification (`.github/workflows/android-ci.yml`).
 
 ---
 
 ### 🚀 Quick Start
 
 #### Install Pre-Built APK
-Direct release download (R8-minified & signed): [`apk/Astron-v1.0.0-release.apk`](apk/Astron-v1.0.0-release.apk) (4.7 MB / 4.4 MiB, Android 7.0+ / API 24–36) — or Debug build [`apk/app-debug.apk`](apk/app-debug.apk) (30.9 MB / 29.5 MiB).
+Direct release download (R8-minified & signed): [`apk/Astron-v1.0.0-release.apk`](apk/Astron-v1.0.0-release.apk) (4.64 MB / 4.43 MiB, Android 7.0+ / API 24–36) — or Debug build [`apk/app-debug.apk`](apk/app-debug.apk) (30.85 MB / 29.42 MiB).
 ```bash
 adb install -r apk/Astron-v1.0.0-release.apk
 ```
@@ -86,10 +87,10 @@ adb install -r apk/Astron-v1.0.0-release.apk
 # Build R8-Minified Release & Debug APKs
 .\gradlew.bat assembleRelease assembleDebug
 
-# Run Android Lint (0 errors)
+# Run Android Lint (0 errors, 0 code/resource/permission warnings)
 .\gradlew.bat lintDebug
 
-# Run JVM Unit & Integration Tests (165 tests across 28 suites passing, 0 failures)
+# Run JVM Unit & Integration Tests (169 tests across 28 suites passing, 0 failures)
 .\gradlew.bat testDebugUnitTest
 
 # Run On-Device Instrumentation Tests (8 tests passing on Pixel 3a XL / API 32)
@@ -102,7 +103,7 @@ adb shell am instrument -w com.astron.app.test/androidx.test.runner.AndroidJUnit
 
 - 📐 **[Architecture Guide](docs/ARCHITECTURE.md):** Modular design, threading, and MVI state machine.
 - 📡 **[Protocol Specification](docs/PROTOCOL.md):** Binary frame formats, opcodes, and FEC repair math.
-- 🧪 **[Test & Verification Report](docs/TEST_REPORT.md):** 165 JVM unit/integration tests, 8 on-device instrumentation tests, and CI/Lint gates.
+- 🧪 **[Test & Verification Report](docs/TEST_REPORT.md):** 169 JVM unit/integration tests, 8 on-device instrumentation tests, and CI/Lint gates.
 - 🎬 **[20-Second Showcase & Media](brag-output/brag-plan.md):** Hyperframes 1080p render ([MP4](brag-output/brag.mp4) • [GIF](brag-output/astron-showcase.gif) • [Poster](brag-output/brag.jpg) • [Share Copy](brag-output/share-copy.txt)).
 
 ---

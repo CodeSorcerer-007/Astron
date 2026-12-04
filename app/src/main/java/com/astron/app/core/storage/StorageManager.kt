@@ -3,10 +3,12 @@ package com.astron.app.core.storage
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.core.net.toUri
 import com.astron.app.core.model.DuplicateAction
 import com.astron.app.core.model.TransferItem
 import com.astron.app.core.security.CryptoManager
@@ -199,7 +201,7 @@ class StorageManager(private val context: Context) {
             if (startOffset > 0L) skipFully(stream, startOffset)
             return stream
         }
-        val parsedUri = item.uri ?: Uri.parse(item.uriString)
+        val parsedUri = item.uri ?: item.uriString.toUri()
         return openInputStreamAtOffset(parsedUri, startOffset)
     }
 
@@ -268,6 +270,48 @@ class StorageManager(private val context: Context) {
     }
 
     /**
+     * Resolves an atomic temporary staging path (.astron_tmp) alongside the final target file.
+     */
+    fun getStagingFile(finalTarget: File): File {
+        val parent = finalTarget.parentFile ?: getAstronDownloadDirectory()
+        return File(parent, "${finalTarget.name}.astron_tmp")
+    }
+
+    /**
+     * Atomically promotes a verified .astron_tmp staging file to its final destination path.
+     */
+    fun commitStagingFile(stagingFile: File, finalTarget: File): File {
+        finalTarget.parentFile?.mkdirs()
+        if (!stagingFile.exists()) return finalTarget
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                java.nio.file.Files.move(
+                    stagingFile.toPath(),
+                    finalTarget.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                )
+                return finalTarget
+            } catch (_: Throwable) {
+                try {
+                    java.nio.file.Files.move(
+                        stagingFile.toPath(),
+                        finalTarget.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                    )
+                    return finalTarget
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        if (finalTarget.exists()) finalTarget.delete()
+        if (stagingFile.renameTo(finalTarget)) return finalTarget
+        stagingFile.copyTo(finalTarget, overwrite = true)
+        stagingFile.delete()
+        return finalTarget
+    }
+
+    /**
      * Prepares an existing partial file for resumable write by returning its current length.
      */
     fun getExistingPartialLength(file: File): Long {
@@ -275,8 +319,8 @@ class StorageManager(private val context: Context) {
     }
 
     /**
-     * Scans the download directory for abandoned .partial or temporary transfer files older than maxAgeMillis
-     * and safely deletes them to reclaim device storage.
+     * Scans the download directory for abandoned .astron_tmp, .partial or .tmp transfer files
+     * older than maxAgeMillis and safely deletes them to reclaim device storage.
      */
     fun cleanupOrphanedPartialFiles(maxAgeMillis: Long = 24 * 60 * 60 * 1000L): Int {
         val dir = getAstronDownloadDirectory()
@@ -284,7 +328,7 @@ class StorageManager(private val context: Context) {
         val now = System.currentTimeMillis()
         try {
             dir.walkTopDown().forEach { file ->
-                if (file.isFile && (file.name.endsWith(".partial") || file.name.endsWith(".tmp"))) {
+                if (file.isFile && (file.name.endsWith(".astron_tmp") || file.name.endsWith(".partial") || file.name.endsWith(".tmp"))) {
                     if (now - file.lastModified() > maxAgeMillis) {
                         if (file.delete()) cleaned++
                     }
@@ -298,6 +342,7 @@ class StorageManager(private val context: Context) {
      * Appends bytes directly to a destination file using RandomAccessFile at a target offset.
      */
     suspend fun writeChunkAtOffset(file: File, offset: Long, data: ByteArray, length: Int) = withContext(Dispatchers.IO) {
+        require(offset >= 0L) { "Negative offset not allowed: $offset" }
         file.parentFile?.mkdirs()
         RandomAccessFile(file, "rw").use { raf ->
             raf.seek(offset)
@@ -309,6 +354,7 @@ class StorageManager(private val context: Context) {
      * Opens a high-performance write session for sequential chunk writing without reopening file handles.
      */
     fun openWriteSession(file: File, initialOffset: Long = 0L): FileWriteSession {
+        require(initialOffset >= 0L) { "Negative initialOffset not allowed: $initialOffset" }
         file.parentFile?.mkdirs()
         val session = FileWriteSession(file)
         if (initialOffset > 0) {
@@ -333,6 +379,7 @@ class StorageManager(private val context: Context) {
 
         @Synchronized
         fun seekTo(offset: Long) {
+            require(offset >= 0L) { "Negative seek offset not allowed: $offset" }
             currentOffset = offset
             raf.seek(offset)
         }

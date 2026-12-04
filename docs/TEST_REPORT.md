@@ -8,25 +8,25 @@ This report documents the verification and test validation results for **Astron 
 
 ### 1.1 JVM Unit & Integration Tests
 - **Test Framework**: JUnit 4 / Kotlin Coroutines Test
-- **Execution Target**: JVM Unit & Integration Tests (`.\gradlew.bat testDebugUnitTest`)
+- **Execution Target**: JVM Unit & Integration Tests (`.\gradlew.bat :app:testDebugUnitTest --rerun`)
 - **Total Test Suites**: 28
-- **Total Tests**: 165
-- **Passed**: 165 (100%)
+- **Total Tests**: 169
+- **Passed**: 169 (100%)
 - **Failed**: 0 (0%)
 - **Skipped**: 0
 
 ### 1.2 On-Device Instrumentation & Compose UI Tests
 - **Device**: Google Pixel 3a XL (Android 12 / API 32, `1080x2160`)
 - **Execution Command**: `adb shell am instrument -w com.astron.app.test/androidx.test.runner.AndroidJUnitRunner`
-- **Instrumentation Note**: On-device tests were built with Gradle (`assembleDebugAndroidTest`) and executed directly on device via `am instrument` (Gradle's UTP wrapper exited locally due to unresolved `com.google.testing.platform.launcher.Launcher` in the local Gradle environment).
+- **Instrumentation Note**: On-device tests were built with Gradle (`assembleDebugAndroidTest`) and executed directly on device via `am instrument` (`Time: 23.933s`, `OK (8 tests)`).
 - **Total Instrumentation Suites**: 2 (`AstronUiInstrumentationTest`, `AstronComponentAndStorageInstrumentedTest`)
 - **Total Tests**: 8
 - **Passed**: 8 (100%)
 - **Failed**: 0 (0%)
 
 ### 1.3 Android Lint & GitHub Actions CI/CD
-- **Android Lint (`.\gradlew.bat lintDebug`)**: **0 Errors** (`BUILD SUCCESSFUL`).
-- **GitHub Actions (`.github/workflows/android-ci.yml`)**: Runs on every push/PR to `master` & `main` (`checkout@v7`, `setup-java@v6` Temurin 17, `setup-gradle@v6`, `upload-artifact@v7`), verifying Kotlin compilation (Debug, UnitTest, AndroidTest), `165` unit tests, `lintDebug`, and `assembleDebug assembleRelease`.
+- **Android Lint (`.\gradlew.bat lintDebug`)**: **0 Errors**, **0 code/resource/security/permission/Compose warnings or hints** (`BUILD SUCCESSFUL`; only `36` upstream Gradle dependency version-bump notices remain).
+- **GitHub Actions (`.github/workflows/android-ci.yml`)**: Runs on every push/PR to `master` & `main` (`checkout@v7`, `setup-java@v6` Temurin 17, `setup-gradle@v6`, `upload-artifact@v7`), verifying Kotlin compilation (Debug, UnitTest, AndroidTest), `169` unit tests, `lintDebug`, and `assembleDebug assembleRelease`.
 
 ```
 > Task :app:testDebugUnitTest
@@ -79,7 +79,12 @@ This report documents the verification and test validation results for **Astron 
 [PASSED] com.astron.app.AstronComponentAndStorageInstrumentedTest > testDarkThemeContrastTokensAndRecentFailedCardSemantics
 [PASSED] com.astron.app.AstronComponentAndStorageInstrumentedTest > testHotspotConcurrencyAndNfcHceApisOnDevice
 [PASSED] com.astron.app.AstronComponentAndStorageInstrumentedTest > testLanTransportOnDeviceSocketLoopbackTransfer
-... (165 JVM tests across 28 suites, plus 8 on-device instrumentation tests across 2 suites)
+[PASSED] com.astron.app.WebDropIntegrationTest > testWebDropServerHttpEndpoints (/api/info, token gate, honest badge, strict CORS)
+[PASSED] com.astron.app.RealTransportHardeningTest > testRealLanTransportRejectsPlaintextManifestAfterEcdhHandshake
+[PASSED] com.astron.app.RealTransportHardeningTest > testRealLanTransportDeletesStagingAndSkipsCommitOnShaMismatch
+[PASSED] com.astron.app.ProductionHardeningTest > testStorageManagerStagingAtomicCommitAndNegativeOffsetRejection
+[PASSED] com.astron.app.ProductionHardeningTest > testInternetRelaySchemeDecoupledFromPort443
+... (169 JVM tests across 28 suites, plus 8 on-device instrumentation tests across 2 suites)
 ```
 
 ---
@@ -147,10 +152,10 @@ This report documents the verification and test validation results for **Astron 
 ---
 
 ## 4. APK Packaging & Lint Verification
-- **Release APK Artifact**: `app/build/outputs/apk/release/app-release.apk` (mirrored to `apk/app-release.apk` and `apk/Astron-v1.0.0-release.apk`, `4.7 MB` / `4.4 MiB`, R8 minified & resource-shrunk, signed V2 `CN=Astron Release`)
-- **Release Runtime Check**: Verified live on Google Pixel 3a XL (`117AXS00JZG`, Android 12 / API 32): `WebDrop` `/` (`HTTP 200`, `16899 B`) and `/logo.png` (`HTTP 200`, `227612 B`) with `0` crash log bytes, plus pure-Kotlin `Base64Compat` & Android 14+ `TileService` `PendingIntent` API compliance.
-- **Debug APK Artifact**: `app/build/outputs/apk/debug/app-debug.apk` (mirrored to `apk/app-debug.apk` and `apk/Astron-v1.0.0-debug.apk`, `30.9 MB` / `29.5 MiB`)
+- **Release APK Artifact**: `app/build/outputs/apk/release/app-release.apk` (mirrored to `apk/app-release.apk` and `apk/Astron-v1.0.0-release.apk`, `4,644,607 B` / `4.64 MB` / `4.43 MiB`, SHA-256 `A495068C53FA882078D10709EE24415B2F8EA8099F42BBAFB885806BD5B2B34A`, R8 minified & resource-shrunk)
+- **Release Runtime Check**: Verified live on Google Pixel 3a XL (`117AXS00JZG`, Android 12 / API 32): `LaunchState: COLD` in `394 ms` (`WaitTime: 400 ms`), `WebDrop` `GET /?token=...` (`HTTP 200`, `Token-Authenticated LAN Stream` badge, `logcat` token redacted) and `GET /api/info?token=...` (`HTTP 200` JSON), Hotspot runtime `GrantPermissionsActivity` prompt, LightDrop `256B` chip `0 px` overlap, and `0` crash/ANR log lines.
+- **Debug APK Artifact**: `app/build/outputs/apk/debug/app-debug.apk` (mirrored to `apk/app-debug.apk` and `apk/Astron-v1.0.0-debug.apk`, `30,851,983 B` / `30.85 MB` / `29.42 MiB`)
 - **Min SDK**: 24 (Android 7.0 Nougat)
 - **Target SDK**: 36 (Android 16 Ready)
-- **Build Status**: `BUILD SUCCESSFUL` (Exit code 0 across `assembleRelease`, `assembleDebug`, `testDebugUnitTest`, and `lintDebug`)
-- **AAPT & Lint**: 0 blocking errors (`lintDebug` passed cleanly).
+- **Build Status**: `BUILD SUCCESSFUL` (Exit code 0 across `assembleRelease`, `assembleDebug`, `testDebugUnitTest`, `lintDebug`, and `am instrument`)
+- **AAPT & Lint**: 0 blocking errors, 0 code/resource/permission warnings (`lintDebug` passed cleanly).

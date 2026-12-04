@@ -214,7 +214,7 @@ fun PrimaryActionCards(
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onFileBrowserClicked()
                     }
-                    .padding(horizontal = 18.dp),
+                    .padding(horizontal = 22.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Row(
@@ -228,8 +228,8 @@ fun PrimaryActionCards(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(CosmicAccent.copy(alpha = 0.12f)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -237,17 +237,17 @@ fun PrimaryActionCards(
                                 imageVector = Icons.Default.FolderOpen,
                                 contentDescription = null,
                                 tint = CosmicAccent,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "FILE EXPLORER",
                                 color = TextPrimary,
-                                fontSize = 14.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp
+                                letterSpacing = 0.6.sp
                             )
                             Text(
                                 text = "Browse photos, videos, docs & apps",
@@ -265,7 +265,7 @@ fun PrimaryActionCards(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = null,
                         tint = CosmicAccent,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }

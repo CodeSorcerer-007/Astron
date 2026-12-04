@@ -34,7 +34,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
             AstronNotificationHelper.ACTION_STOP_WEBDROP -> {
                 try {
-                    WebDropServer.activeInstance?.stopServer()
+                    WebDropServer.stopActiveServer()
                 } catch (_: Throwable) {}
                 AstronNotificationHelper.dismissWebDropNotification(context)
                 Handler(Looper.getMainLooper()).post {

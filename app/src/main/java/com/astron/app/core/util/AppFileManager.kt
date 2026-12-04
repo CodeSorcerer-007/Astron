@@ -48,23 +48,36 @@ object AppFileManager {
         val pm = context.packageManager
         val result = mutableListOf<InstalledAppItem>()
         try {
-            val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolvedActivities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    launcherIntent,
+                    PackageManager.ResolveInfoFlags.of(0L)
+                )
             } else {
                 @Suppress("DEPRECATION")
-                pm.getInstalledPackages(0)
+                pm.queryIntentActivities(launcherIntent, 0)
             }
-            for (pkg in packages) {
-                val appInfo = pkg.applicationInfo ?: continue
-                // Include non-system apps, or updated system apps with a launch intent
+            val seenPackages = HashSet<String>()
+            for (resolveInfo in resolvedActivities) {
+                val appInfo = resolveInfo.activityInfo?.applicationInfo ?: continue
+                val packageName = appInfo.packageName
+                if (!seenPackages.add(packageName) || packageName == context.packageName) continue
+
                 val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                 val isUpdatedSystem = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-                val hasLauncher = pm.getLaunchIntentForPackage(pkg.packageName) != null
-
-                if ((!isSystem || isUpdatedSystem) && hasLauncher && pkg.packageName != context.packageName) {
+                if (!isSystem || isUpdatedSystem) {
                     val sourceDir = appInfo.sourceDir ?: continue
                     val apkFile = File(sourceDir)
                     if (apkFile.exists()) {
+                        val pkgInfo = try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pm.getPackageInfo(packageName, 0)
+                            }
+                        } catch (_: Throwable) { null }
                         val splitFiles = appInfo.splitSourceDirs
                             ?.map { File(it) }
                             ?.filter { it.exists() }
@@ -73,12 +86,12 @@ object AppFileManager {
                         val appName = appInfo.loadLabel(pm).toString()
                         result.add(
                             InstalledAppItem(
-                                packageName = pkg.packageName,
+                                packageName = packageName,
                                 appName = appName,
                                 apkFile = apkFile,
                                 size = totalSize,
                                 icon = try { appInfo.loadIcon(pm) } catch (_: Throwable) { null },
-                                versionName = pkg.versionName ?: "1.0",
+                                versionName = pkgInfo?.versionName ?: "1.0",
                                 splitApkFiles = splitFiles
                             )
                         )

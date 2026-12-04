@@ -2,6 +2,7 @@ package com.astron.app.transfer
 
 import android.content.Context
 import android.util.Log
+import androidx.core.net.toUri
 import com.astron.app.core.model.ItemStatus
 import com.astron.app.core.model.ManifestItem
 import com.astron.app.core.model.PeerDevice
@@ -417,6 +418,7 @@ class TransferEngine(
                 TransportType.INTERNET_RELAY -> {
                     val relayHost = preferencesRepository.relayHostFlow.first().trim()
                     val relayPort = preferencesRepository.relayPortFlow.first()
+                    val relayUseTls = preferencesRepository.relayUseTlsFlow.first()
                     if (relayHost.isBlank()) {
                         lastTransportFailureReason =
                             "No remote relay host configured. Open Settings > Remote Internet Relay to enter your server host."
@@ -435,7 +437,8 @@ class TransferEngine(
                                 markFileVerified(fileId)
                             },
                             isCancelled = { isCancelledFlag },
-                            awaitUnpause = { awaitUnpause() }
+                            awaitUnpause = { awaitUnpause() },
+                            useTls = relayUseTls
                         )
                         if (!ok) {
                             val relayState = internetRelayTransport.connectionState.value
@@ -775,7 +778,7 @@ class TransferEngine(
         for (item in items) {
             if (isCancelledFlag) break
             val stream = try {
-                val uri = item.uri ?: android.net.Uri.parse(item.uriString)
+                val uri = item.uri ?: item.uriString.toUri()
                 storageManager.openInputStreamAtOffset(uri, 0L)
             } catch (_: Exception) {
                 item.realFilePath?.let { File(it).takeIf { f -> f.exists() }?.inputStream() }
@@ -1279,7 +1282,7 @@ class TransferEngine(
     private fun computeItemSha256(item: TransferItem): String? {
         return try {
             val stream = try {
-                val uri = item.uri ?: android.net.Uri.parse(item.uriString)
+                val uri = item.uri ?: item.uriString.toUri()
                 storageManager.openInputStreamAtOffset(uri, 0L)
             } catch (_: Throwable) {
                 item.realFilePath?.let { File(it).takeIf { f -> f.exists() }?.inputStream() }

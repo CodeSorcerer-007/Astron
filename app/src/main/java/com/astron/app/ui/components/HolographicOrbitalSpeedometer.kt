@@ -78,9 +78,9 @@ fun HolographicOrbitalSpeedometer(
     speedBytesPerSec: Long,
     etaSeconds: Long,
     isPaused: Boolean,
+    modifier: Modifier = Modifier,
     isIntegrityVerified: Boolean = true,
-    errorMessage: String? = null,
-    modifier: Modifier = Modifier
+    errorMessage: String? = null
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),

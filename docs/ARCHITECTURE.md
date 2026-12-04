@@ -64,7 +64,7 @@ Astron adheres to clean architectural separation with distinct layers:
 - **`nfc/AstronNfcHceService.kt` & `NfcManager.kt`**:
   - NFC Forum Type 4 Tag Host Card Emulation (`AID D2760000850101`, `Type4NdefTagEngine` ISO-DEP APDU state machine) paired with `NfcReaderMode` for reliable tap-to-pair across Android 10–16 without deprecated Android Beam.
 - **`util/AppFileManager.kt` & `storage/FileBrowserManager.kt`**:
-  - Scoped package querying (`<queries>` manifest entries) and automatic packaging of split APKs (`base.apk` + `split_config.*.apk`) into `.apks` ZIP archives.
+  - `<queries>`-backed `queryIntentActivities` package discovery (Android 11+ compliant without `QUERY_ALL_PACKAGES`), `MediaStore.Downloads` integration on API 29+, `OpenMultipleDocuments` SAF fallback for third-party documents/archives, Android 14+ `READ_MEDIA_VISUAL_USER_SELECTED` partial-access support, and automatic `.apks` split-APK ZIP packaging.
 
 ---
 
@@ -72,9 +72,10 @@ Astron adheres to clean architectural separation with distinct layers:
 
 - **`lan/LanTransport.kt` (Multi-Stream TCP & Dynamic RTT Scaling)**:
   - **Discovery**: Zero-configuration discovery using `NsdManager` advertising `_astron._tcp.` on port `52737`.
-  - **Multi-Stream Socket Acceleration**: When `TransferPriority.MAX_SPEED` is enabled and multiple files are queued, spawns up to **3 parallel TCP sockets** with `sessionToken` authorization, maximizing utilization on 5 GHz/6 GHz channels.
+  - **Encrypted Manifest & Bounds**: Enforces ECDH P-256 key agreement (`OP_HANDSHAKE_ECDH_REQ`/`RESP`, rejecting legacy unauthenticated `OP_HANDSHAKE_REQ`), delivers `OP_MANIFEST_ENC` (`0x13`) encrypted via AES-256-GCM bound to the handshake `sessionId`, and validates non-negative bounded `resumeOffset`.
+  - **Multi-Stream Socket Acceleration**: When `TransferPriority.MAX_SPEED` is enabled and multiple files are queued, spawns up to **3 parallel TCP sockets** with per-socket ECDH PFS, maximizing utilization on 5 GHz/6 GHz channels.
   - **Dynamic Chunk RTT Adaptation**: Automatically measures handshake and streaming round-trip time (RTT), dynamically scaling chunk buffer sizes from 32 KB (on high-jitter or congested links) up to 512 KB (on low-latency local Wi-Fi connections).
-  - **Session Approval Cache**: Maintains an in-memory `approvedSessions` concurrent set so parallel streams for the same transfer batch bypass duplicate authorization dialogs.
+  - **Bounded TTL Session Cache**: Maintains an expiring (`15 min` TTL, capped at `64` entries) concurrent map keyed by `$sessionId:$senderDeviceId` and cleans entries on `OP_TRANSFER_COMPLETE` / `OP_CANCEL`.
   - **Socket Tuning**: Enforces `tcpNoDelay = true` and dynamic `sendBufferSize`/`receiveBufferSize` scaling from 64 KB up to 256 KB.
 
 - **`hotspot/HotspotManager.kt` (Offline Zero-Router Hotspot)**:
@@ -86,12 +87,12 @@ Astron adheres to clean architectural separation with distinct layers:
   - IEEE 802.11aq Neighbor Awareness Networking with genuine `WifiAwareNetworkSpecifier` data-path establishment and peer IPv6 address negotiation (`establishDataPath` / `openResponderDataPath`).
 
 - **`internet/InternetRelayTransport.kt` (Self-Hosted WebSocket Relay)**:
-  - Disabled by default; connects only to a user-configured self-hosted relay endpoint in Settings (`Remote Internet Relay`) and fails explicitly with an actionable message if unconfigured.
+  - Disabled by default; connects only to a user-configured self-hosted relay endpoint in Settings (`Remote Internet Relay`) with explicit `Use TLS (wss://)` configuration decoupled from port `443`, stages files into `.astron_tmp` with fail-closed SHA-256 verification, and fails explicitly with an actionable message if unconfigured.
 
 - **`webdrop/WebDropServer.kt` (Zero-App HTTP Micro-Server)**:
-  - Embedded micro HTTP server running on port `8080` (auto-falls back across `8080`–`8095`).
-  - Serves a self-contained cosmic dark-mode single page web application for cross-platform sharing with iOS, macOS, Windows, and Linux, plus `/logo.png` backed by `res/drawable-nodpi/astron_logo.png` via `TypedValue` + `openNonAssetFd`.
-  - Chunked `multipart/form-data` uploads and streaming downloads directly into `Downloads/Astron/`.
+  - Embedded micro HTTP server running on port `8080` (auto-falls back across `8080`–`8095`) holding `applicationContext` and lightweight `activeDisplayUrl`/`stopActiveServer()` companion hooks (zero static `Context` leak).
+  - Serves `/`, `/logo.png`, `/api/status` & `/api/info` (via `kotlinx.serialization.json.Json`), `/download/{fileId}`, and `/upload` (`/api/upload`) with token-redacted logging and `.astron_tmp` upload staging.
+  - Web client dynamically detects `window.crypto.subtle` availability to display truthful `Token-Authenticated LAN Stream` status over plain HTTP LAN vs `Client AES-GCM Ready (< 50 MB)` in Secure Contexts.
 
 - **`lightdrop/LightDropManager.kt` (Adaptive Optical Air-Gap)**:
   - Air-gapped visual transfer protocol transmitting sequenced QR frames through display-to-camera optical coupling using a pure-Kotlin RFC 4648 `Base64Compat` codec compatible with Android 7.0+ (`API 24+`) and JVM unit tests.
@@ -144,11 +145,13 @@ Astron adheres to clean architectural separation with distinct layers:
 
 ### 2.4 Presentation Layer (`com.astron.app.ui`)
 - **Modular Sub-Composable Architecture (`screens/home/components/`)**:
-  - Deconstructed `HomeScreen` into 10 high-cohesion, isolated composables: `HomeTopBar`, `HomeWifiWarningBanner`, `InterruptedSessionCard`, `StorageTelemetryCard`, `PrimaryActionCards`, `QuickActionsSuite`, `LatestFileCard`, `RecentTransfersCard`, `HomePermissionSheet`, `HomeDiagnosticsSheet`.
+  - Deconstructed `HomeScreen` into 10 high-cohesion, isolated composables: `HomeTopBar`, `HomeWifiWarningBanner`, `InterruptedSessionCard`, `StorageTelemetryCard`, `PrimaryActionCards` (uniform gutter alignment across Send, Receive, and File Explorer), `QuickActionsSuite`, `LatestFileCard`, `RecentTransfersCard`, `HomePermissionSheet` (reachable via Diagnostics `Configure App Permissions`), `HomeDiagnosticsSheet` (`LiveDiagnosticsList` shared with `SettingsScreen`).
+- **Off-Main-Thread Initialization**: `HomeViewModel` resolves IPv4 interface state, storage capacity, and latest received files on `Dispatchers.IO` so cold startup remains unblocked (`394 ms` measured on Pixel 3a XL).
 - **Cosmic Celestial Theme**: Light theme and high-contrast Cosmic Obsidian Dark theme featuring WCAG AA accessible semantic tokens (`CosmicAccent`, `VerifiedAccent`, `ErrorAccent`), unified `Role.Switch`/`Role.Checkbox` toggle rows (zero `NAF` nodes), and `failureReason` history diagnostics.
+- **Runtime Permission UX**: `ReceiveScreen` invokes runtime Location/Nearby Wi-Fi permission prompts cleanly when starting Direct Hotspot with an inline `Grant Permission` recovery action; `FileBrowserScreen` handles Android 14+ partial photo access (`Allow More`) and SAF (`Browse System Files`).
 - **Dynamic Micro-Interactions**:
   - `CosmicStarfield`: Procedurally rendered twinkling canvas background respecting system `ANIMATOR_DURATION_SCALE == 0f` reduced-motion preferences.
-  - `HomeDiagnosticsSheet`: Bottom modal displaying live network interfaces, local IPs, STA+AP concurrency, NFC HCE state, and storage metrics.
+  - `HomeDiagnosticsSheet` / `LiveDiagnosticsList`: Unified telemetry view displaying network interfaces, local IPs, STA+AP concurrency, NFC HCE state, `.astron_tmp` atomic commit policy, permissions readiness, and storage metrics.
   - `TransferScreen`: Holographic speedometer gauge with live MB/s, ETA, and progress arc.
 
 ---
@@ -165,6 +168,6 @@ Astron adheres to clean architectural separation with distinct layers:
 
 ## 4. Build, Release & Showcase Pipeline
 
-- **R8 Release Packaging**: Release builds enable `isMinifyEnabled = true` and `isShrinkResources = true` with `proguard-rules.pro` preserving HCE service entrypoints, Compose/Room/Coroutines contracts, and producing a signed `4.7 MB` release APK (`V2` cert).
+- **R8 Release Packaging**: Release builds enable `isMinifyEnabled = true` and `isShrinkResources = true` with `proguard-rules.pro` preserving HCE service entrypoints, Compose/Room/Coroutines contracts, and producing a signed `4.64 MB` (`4.43 MiB`) release APK (`V2` cert).
 - **CI/CD Automation (`.github/workflows/android-ci.yml`)**: Compiles Debug, Unit Test, and AndroidTest Kotlin sources, executes `testDebugUnitTest`, enforces `lintDebug` (`0` errors), and archives Debug and Release APKs via GitHub Actions (`checkout@v7`, `setup-java@v6`, `setup-gradle@v6`, `upload-artifact@v7`).
 - **Hyperframes Showcase (`brag-output/composition/`)**: Generates the 20-second 1080p audio-reactive product showcase (`brag-output/brag.mp4`), poster frame (`brag-output/brag.jpg`), and 960×540 README GIF (`brag-output/astron-showcase.gif`).

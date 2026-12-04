@@ -142,7 +142,7 @@ fun TransferContent(
         onDismiss()
     }
 
-    var lastMilestoneCrossed by remember { androidx.compose.runtime.mutableStateOf(0) }
+    var lastMilestoneCrossed by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     LaunchedEffect(progress) {
         val currentMilestone = when {
             progress >= 0.75f -> 3

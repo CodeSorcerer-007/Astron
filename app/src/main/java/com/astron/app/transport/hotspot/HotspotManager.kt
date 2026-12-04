@@ -276,9 +276,7 @@ class HotspotManager(private val context: Context) : Closeable {
             activeNetworkCallback?.let {
                 connectivityManager?.unregisterNetworkCallback(it)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                connectivityManager?.bindProcessToNetwork(null)
-            }
+            connectivityManager?.bindProcessToNetwork(null)
         } catch (e: Throwable) {
             Log.w(TAG, "Error unregistering network callback", e)
         }

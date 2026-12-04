@@ -1,5 +1,6 @@
 package com.astron.app.core.model
 
+import androidx.core.net.toUri
 import kotlinx.serialization.Serializable
 
 /**
@@ -18,7 +19,7 @@ data class TransferItem(
     val transferredBytes: Long = 0L,
     val status: ItemStatus = ItemStatus.PENDING
 ) {
-    val uri: android.net.Uri? get() = if (uriString.isNotBlank()) android.net.Uri.parse(uriString) else null
+    val uri: android.net.Uri? get() = if (uriString.isNotBlank()) uriString.toUri() else null
     val realFilePath: String? get() = if (uriString.startsWith("file://")) uriString.removePrefix("file://") else if (uriString.startsWith("/")) uriString else null
 
     constructor(

@@ -2,6 +2,7 @@ package com.astron.app.core.util
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.core.graphics.createBitmap
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -24,7 +25,7 @@ object QrCodeGenerator {
         if (content.isBlank() || size <= 0) {
             val safeSize = if (size > 0) size else 1
             return try {
-                val bitmap = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
+                val bitmap = createBitmap(safeSize, safeSize)
                 bitmap.eraseColor(backgroundColor)
                 bitmap
             } catch (_: Throwable) {
@@ -52,12 +53,12 @@ object QrCodeGenerator {
                 }
             }
 
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val bitmap = createBitmap(width, height)
             bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
             bitmap
         } catch (_: Throwable) {
             try {
-                val fallback = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val fallback = createBitmap(size, size)
                 fallback.eraseColor(backgroundColor)
                 fallback
             } catch (_: Throwable) {

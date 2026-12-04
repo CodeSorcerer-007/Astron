@@ -73,6 +73,13 @@ class SettingsViewModel @Inject constructor(
             initialValue = PreferencesRepository.DEFAULT_RELAY_PORT
         )
 
+    val relayUseTls: StateFlow<Boolean> = preferencesRepository.relayUseTlsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = true
+        )
+
     fun updateDeviceName(name: String) {
         viewModelScope.launch {
             preferencesRepository.setDeviceName(name)
@@ -109,9 +116,9 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun updateRelayEndpoint(host: String, port: Int) {
+    fun updateRelayEndpoint(host: String, port: Int, useTls: Boolean = true) {
         viewModelScope.launch {
-            preferencesRepository.setRelayEndpoint(host, port)
+            preferencesRepository.setRelayEndpoint(host, port, useTls)
         }
     }
 }

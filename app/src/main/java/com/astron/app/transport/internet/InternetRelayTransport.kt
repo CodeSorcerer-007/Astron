@@ -68,6 +68,8 @@ class InternetRelayTransport @Inject constructor(
         const val DEFAULT_RELAY_PORT = 443
         const val CHUNK_SIZE = 64 * 1024 // 64 KB for internet streaming
 
+        internal fun resolveWebSocketScheme(useTls: Boolean): String = if (useTls) "wss" else "ws"
+
         /**
          * Pure JVM-testable helper advancing sequential multi-file stream cursor without double-incrementing
          * when both byte-count completion and FILE_END control frame arrive for the same file.
@@ -112,7 +114,8 @@ class InternetRelayTransport @Inject constructor(
         onProgress: (transferred: Long, total: Long, activeFileName: String) -> Unit,
         onFileVerified: (fileId: String) -> Unit,
         isCancelled: () -> Boolean,
-        awaitUnpause: suspend () -> Unit
+        awaitUnpause: suspend () -> Unit,
+        useTls: Boolean = true
     ): Boolean = withContext(Dispatchers.IO) {
         try {
             _connectionState.value = RelayConnectionState.Connecting(relayHost)
@@ -120,7 +123,7 @@ class InternetRelayTransport @Inject constructor(
 
             var isTransferSuccess = false
 
-            val scheme = if (relayPort == 443) "wss" else "ws"
+            val scheme = resolveWebSocketScheme(useTls)
             client.webSocket(urlString = "$scheme://$relayHost:$relayPort/ws/transfer") {
                 activeSession = this
 
@@ -253,14 +256,15 @@ class InternetRelayTransport @Inject constructor(
         onProgress: (transferred: Long, total: Long, activeFileName: String) -> Unit,
         onFileCompleted: (fileId: String, file: File, isVerified: Boolean) -> Unit,
         isCancelled: () -> Boolean,
-        awaitUnpause: suspend () -> Unit
+        awaitUnpause: suspend () -> Unit,
+        useTls: Boolean = true
     ): Boolean = withContext(Dispatchers.IO) {
         try {
             _connectionState.value = RelayConnectionState.Connecting(relayHost)
             val sessionKey = CryptoManager.deriveKeyFromSecret(pairingCode)
             var isTransferSuccess = false
 
-            val scheme = if (relayPort == 443) "wss" else "ws"
+            val scheme = resolveWebSocketScheme(useTls)
             client.webSocket(urlString = "$scheme://$relayHost:$relayPort/ws/transfer") {
                 activeSession = this
 
@@ -277,7 +281,8 @@ class InternetRelayTransport @Inject constructor(
                 var manifest: TransferManifest? = null
                 var currentItemIndex = 0
                 var currentFileCompletedBySize = false
-                var currentOutputFile: File? = null
+                var currentFinalFile: File? = null
+                var currentStagingFile: File? = null
                 var currentOutputStream: java.io.FileOutputStream? = null
                 var currentFileTransferred = 0L
                 var totalTransferred = 0L
@@ -289,13 +294,24 @@ class InternetRelayTransport @Inject constructor(
                     currentOutputStream = null
 
                     val currentItem = manifest?.items?.getOrNull(currentItemIndex)
-                    if (markCompleted && currentItem != null && currentOutputFile != null) {
+                    val staging = currentStagingFile
+                    val finalTarget = currentFinalFile
+                    if (markCompleted && currentItem != null && staging != null && finalTarget != null) {
                         val computedHash = currentSha.digest().joinToString("") { "%02x".format(it) }
                         val expectedHash = currentItem.checksumSha256
-                        val verified = expectedHash == null || expectedHash.equals(computedHash, ignoreCase = true)
-                        onFileCompleted(currentItem.id, currentOutputFile!!, verified)
+                        val verified = !expectedHash.isNullOrBlank() && expectedHash.equals(computedHash, ignoreCase = true)
+                        if (!expectedHash.isNullOrBlank() && !verified) {
+                            staging.delete()
+                            onFileCompleted(currentItem.id, finalTarget, false)
+                        } else {
+                            val committed = storageManager.commitStagingFile(staging, finalTarget)
+                            onFileCompleted(currentItem.id, committed, verified)
+                        }
+                    } else {
+                        staging?.delete()
                     }
-                    currentOutputFile = null
+                    currentStagingFile = null
+                    currentFinalFile = null
                 }
 
                 fun prepareFile(index: Int) {
@@ -304,9 +320,12 @@ class InternetRelayTransport @Inject constructor(
                     val activeManifest = manifest ?: return
                     if (index in activeManifest.items.indices) {
                         val item = activeManifest.items[index]
-                        val f = storageManager.createDestinationFile(item.name, item.relativePath)
-                        currentOutputFile = f
-                        currentOutputStream = java.io.FileOutputStream(f)
+                        val target = storageManager.createDestinationFile(item.name, item.relativePath)
+                        val staging = storageManager.getStagingFile(target)
+                        staging.parentFile?.mkdirs()
+                        currentFinalFile = target
+                        currentStagingFile = staging
+                        currentOutputStream = java.io.FileOutputStream(staging)
                         currentSha = MessageDigest.getInstance("SHA-256")
                         currentFileTransferred = 0L
                     }
@@ -345,7 +364,7 @@ class InternetRelayTransport @Inject constructor(
                                         if (item.size == 0L) {
                                             finishCurrentFile(markCompleted = true)
                                             currentItemIndex++
-                                            currentFileCompletedBySize = false
+                                            currentFileCompletedBySize = true
                                         }
                                     }
                                 }

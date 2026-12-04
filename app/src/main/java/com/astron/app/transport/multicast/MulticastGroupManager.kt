@@ -3,6 +3,7 @@ package com.astron.app.transport.multicast
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.util.Log
+import androidx.core.net.toUri
 import com.astron.app.core.model.ManifestItem
 import com.astron.app.core.model.TransferItem
 import com.astron.app.core.model.TransferManifest
@@ -273,7 +274,7 @@ class MulticastGroupManager @Inject constructor(
             for (item in items) {
                 if (isCancelledFlag) break
                 val inStream = try {
-                    val fileUri = item.uri ?: android.net.Uri.parse(item.uriString)
+                    val fileUri = item.uri ?: item.uriString.toUri()
                     storageManager.openInputStreamAtOffset(fileUri, 0L)
                 } catch (_: Exception) {
                     item.realFilePath?.let { File(it).takeIf { f -> f.exists() }?.inputStream() }

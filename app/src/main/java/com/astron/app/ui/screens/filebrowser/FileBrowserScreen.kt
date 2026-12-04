@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Search
@@ -91,6 +92,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.createBitmap
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.astron.app.core.model.TransferItem
@@ -119,14 +121,26 @@ fun FileBrowserScreen(
     var hasStoragePerm by remember {
         mutableStateOf(PermissionManager.hasStoragePermissions(context))
     }
+    var hasPartialMediaPerm by remember {
+        mutableStateOf(PermissionManager.hasPartialStorageAccessOnly(context))
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val granted = results.values.any { it } || PermissionManager.hasStoragePermissions(context)
         hasStoragePerm = granted
+        hasPartialMediaPerm = PermissionManager.hasPartialStorageAccessOnly(context)
         if (granted) {
             viewModel.reload()
+        }
+    }
+
+    val safDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.confirmSafSelection(uris, onConfirmSelection)
         }
     }
 
@@ -151,6 +165,9 @@ fun FileBrowserScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = { safDocumentLauncher.launch(arrayOf("*/*")) }) {
+                            Icon(imageVector = Icons.Default.FolderOpen, contentDescription = "Browse System Files")
+                        }
                         IconButton(onClick = { showSortMenu = true }) {
                             Icon(imageVector = Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
                         }
@@ -314,6 +331,34 @@ fun FileBrowserScreen(
                 }
             }
 
+            // Partial Photos Access Banner (Android 14+)
+            if (hasPartialMediaPerm && (uiState.selectedCategory == FileCategory.PHOTOS || uiState.selectedCategory == FileCategory.VIDEOS || uiState.selectedCategory == FileCategory.RECENT)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Showing selected photos/videos only",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            permissionLauncher.launch(PermissionManager.getStoragePermissions().toTypedArray())
+                        }
+                    ) {
+                        Text("Allow More", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
             // Quick Selection Actions Bar
             Row(
                 modifier = Modifier
@@ -329,10 +374,13 @@ fun FileBrowserScreen(
                 )
 
                 Row {
-                    TextButton(onClick = {
-                        hapticEngine?.click()
-                        viewModel.selectAll()
-                    }) {
+                    TextButton(
+                        onClick = {
+                            hapticEngine?.click()
+                            viewModel.selectAll()
+                        },
+                        enabled = uiState.items.isNotEmpty()
+                    ) {
                         Text("Select All", style = MaterialTheme.typography.labelMedium)
                     }
                     if (uiState.totalSelectedCount > 0) {
@@ -387,11 +435,33 @@ fun FileBrowserScreen(
                             }
                         }
                     } else {
-                        Text(
-                            text = "No files found in this category",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "No files found in this category",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            if (uiState.selectedCategory == FileCategory.DOCS || uiState.selectedCategory == FileCategory.DOWNLOADS) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Android Scoped Storage may hide documents created by other apps.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Button(
+                                    onClick = { safDocumentLauncher.launch(arrayOf("*/*")) },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Browse System Files", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
                 }
             } else {
@@ -591,7 +661,7 @@ private fun FileListCard(
                         val drawable = context.packageManager.getApplicationIcon(item.packageName)
                         val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 96
                         val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 96
-                        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                        val bmp = createBitmap(w, h)
                         val canvas = android.graphics.Canvas(bmp)
                         drawable.setBounds(0, 0, canvas.width, canvas.height)
                         drawable.draw(canvas)

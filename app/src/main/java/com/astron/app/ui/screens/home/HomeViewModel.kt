@@ -12,12 +12,14 @@ import com.astron.app.data.db.TransferSessionEntity
 import com.astron.app.transfer.TransferEngine
 import com.astron.app.transport.TransportOrchestrator
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
@@ -51,20 +53,33 @@ class HomeViewModel @Inject constructor(
             initialValue = emptyList()
         )
 
-    private val _localIpAddress = MutableStateFlow<String?>(NetworkUtils.getLocalIpAddress())
+    private val _localIpAddress = MutableStateFlow<String?>(null)
     val localIpAddress: StateFlow<String?> = _localIpAddress.asStateFlow()
 
-    private val _storageInfo = MutableStateFlow(AppFileManager.getStorageInfo())
+    private val _storageInfo = MutableStateFlow(0L to 0L)
     val storageInfo: StateFlow<Pair<Long, Long>> = _storageInfo.asStateFlow()
 
-    private val _latestReceivedFile = MutableStateFlow<File?>(AppFileManager.getLatestReceivedFile())
+    private val _latestReceivedFile = MutableStateFlow<File?>(null)
     val latestReceivedFile: StateFlow<File?> = _latestReceivedFile.asStateFlow()
 
+    init {
+        refreshState()
+    }
+
     fun refreshState() {
-        _localIpAddress.value = NetworkUtils.getLocalIpAddress()
-        _storageInfo.value = AppFileManager.getStorageInfo()
-        _latestReceivedFile.value = AppFileManager.getLatestReceivedFile()
-        transportOrchestrator.evaluate()
+        viewModelScope.launch {
+            val (ip, storage, latest) = withContext(Dispatchers.IO) {
+                Triple(
+                    NetworkUtils.getLocalIpAddress(),
+                    AppFileManager.getStorageInfo(),
+                    AppFileManager.getLatestReceivedFile()
+                )
+            }
+            _localIpAddress.value = ip
+            _storageInfo.value = storage
+            _latestReceivedFile.value = latest
+            transportOrchestrator.evaluate()
+        }
     }
 
     fun dismissInterruptedSession(sessionId: String) {

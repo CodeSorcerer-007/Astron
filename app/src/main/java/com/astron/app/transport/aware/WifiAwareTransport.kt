@@ -260,9 +260,7 @@ class WifiAwareTransport @Inject constructor(
     fun releaseDataPath() {
         try {
             activeDataPathCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                connectivityManager?.bindProcessToNetwork(null)
-            }
+            connectivityManager?.bindProcessToNetwork(null)
         } catch (_: Throwable) {}
         activeDataPathCallback = null
     }

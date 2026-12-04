@@ -50,14 +50,14 @@ HKDF-SHA256(ECDH, Salt=SessionId)                     |
        |                                              |
 ```
 
-*(Note: Legacy `0x01 HANDSHAKE_REQ` and `0x02 HANDSHAKE_RESP` are retained for backward-compatible fallback).*
+*(Legacy `0x01 OP_HANDSHAKE_REQ` and unencrypted `0x03 OP_MANIFEST` downgrades are **rejected** by `LanTransport` on incoming connections; every LAN session mandates NIST P-256 ECDH + AES-256-GCM encrypted `0x13 OP_MANIFEST_ENC` bound to the handshake `sessionId`.)*
 
-### 1.3 Multi-Stream Parallel Socket Acceleration
+### 1.3 Multi-Stream Parallel Socket Acceleration & Encrypted Manifest (`OP_MANIFEST_ENC`)
 When `TransferPriority.MAX_SPEED` is configured and multiple files are queued:
-- The sender spawns up to **3 parallel TCP socket streams** to the receiver.
-- Each parallel stream conducts the `OP_HANDSHAKE_REQ` with the same `sessionId`.
-- The receiver maintains an in-memory `approvedSessions` concurrent set; secondary parallel streams with an already-approved `sessionId` bypass repetitive user acceptance prompts and begin immediate high-throughput streaming.
-- Sockets configure `tcpNoDelay = true` and `sendBufferSize`/`receiveBufferSize` up to **256 KB** to fully saturate gigabit 5 GHz / 6 GHz Wi-Fi links.
+- The sender spawns up to **3 parallel TCP socket streams** to the receiver, each negotiating independent ephemeral ECDH keys.
+- Manifest metadata (`TransferManifest` JSON containing filenames, sizes, and SHA-256 digests) is encrypted with the session AES-256-GCM key and transmitted with `OP_MANIFEST_ENC` (`0x13`), then acknowledged via `OP_MANIFEST_ACK` (`0x0A`).
+- The receiver maintains a TTL-scoped (`15 min`) bounded (`64`-entry) `approvedSessions` map keyed by `$sessionId:$senderDeviceId` (evicted upon `OP_TRANSFER_COMPLETE` / `OP_CANCEL`) so parallel streams in the same transfer batch bypass duplicate authorization dialogs without leaving unbounded stale approvals.
+- Sockets configure `tcpNoDelay = true` and `sendBufferSize`/`receiveBufferSize` up to **256 KB** to saturate 5 GHz / 6 GHz Wi-Fi links.
 
 #### Manifest JSON Structure
 ```json
@@ -100,7 +100,7 @@ Astron dynamically calibrates chunk payload sizes based on live round-trip laten
 - **RTT < 200ms (Jittery / Congested Wi-Fi)**: 64 KB chunks.
 - **RTT >= 200ms / High Jitter**: 32 KB chunks with socket backpressure back-off.
 
-When all file bytes are streamed, the receiver checks the calculated SHA-256 hash against the manifest. If valid, the file is atomically committed to `Downloads/Astron/`.
+When all file bytes are streamed into `<target>.astron_tmp`, the receiver verifies the calculated SHA-256 hash against the manifest. Only verified transfers are atomically promoted to `Downloads/Astron/`; checksum mismatches delete the `.astron_tmp` staging file cleanly. On `OP_FILE_RESUME` (`0x09`), negative or out-of-range offsets (`resumeOffset < 0 || resumeOffset > fileSize`) are rejected.
 
 ---
 
@@ -119,14 +119,14 @@ When operating in locations without an external Wi-Fi router (outdoors, flights,
 
 Web Drop allows any modern browser on iOS, macOS, Windows, Linux, or Android to transfer files without installing an app.
 
-- **Port**: `8080` (auto-selected `8080` – `8095`)
+- **Port**: `8080` (configurable; server logs display URL only without exposing `?token=`)
+- **Authentication & CORS**: Requests other than `/logo.png` and `/favicon.ico` validate the 32-char session token via query (`?token=`), header (`X-Session-Token`), or cookie (`astron_token`) using constant-time comparison (`403 Forbidden` interactive PIN prompt when absent). `Access-Control-Allow-Origin` reflects only loopback or the device's active local IPv4 origin.
 - **Endpoints**:
-  - `GET /`: Serves the embedded dark-mode HTML5/CSS3/JS Web Drop Client.
+  - `GET /`: Serves the embedded dark-mode HTML5/CSS3/JS Web Drop client with dynamic `window.crypto.subtle` capability detection (`Token-Authenticated LAN Stream` on plain HTTP vs `Client AES-GCM Ready (< 50 MB)` on Secure Contexts).
   - `GET /logo.png`: Serves `res/drawable-nodpi/astron_logo.png` cleanly without DPI scaling.
-  - `GET /api/manifest`: Returns JSON manifest of files shared by the host.
-  - `GET /download?id={itemId}`: Streams requested file with `Content-Disposition: attachment` and `Accept-Ranges: bytes` for browser-native parallel downloading.
-  - `POST /upload`: Accepts standard `multipart/form-data` uploads directly from browser drag-and-drop into `Downloads/Astron/`.
-  - `GET /api/status`: Returns host battery, device name, and active connection metrics.
+  - `GET /api/status` & `GET /api/info`: Return serialized JSON (`{"deviceName":"...","filesCount":N}`) via `kotlinx.serialization`.
+  - `GET /download/{fileId}`: Streams requested shared file with `Content-Disposition: attachment`.
+  - `POST /upload` & `POST /api/upload`: Stream browser uploads (raw binary or AES-256-GCM pre-encrypted when `X-Encrypted: aes-256-gcm` under 50 MB) through `.astron_tmp` staging into `Downloads/Astron/` with `Content-Length` bounds (`10 GB` max).
 
 ---
 

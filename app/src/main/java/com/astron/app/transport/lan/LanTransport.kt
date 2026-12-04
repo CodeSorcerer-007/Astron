@@ -98,8 +98,11 @@ class LanTransport(
         const val OP_STREAM_DONE: Byte = 0x0B
         const val OP_HANDSHAKE_ECDH_REQ: Byte = 0x11
         const val OP_HANDSHAKE_ECDH_RESP: Byte = 0x12
+        const val OP_MANIFEST_ENC: Byte = 0x13
 
         const val MAX_ALLOWED_CHUNK_SIZE = 1024 * 1024 // 1 MB sanity limit
+        const val MAX_APPROVED_SESSIONS = 64
+        const val SESSION_APPROVAL_TTL_MS = 15 * 60 * 1000L
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -115,8 +118,39 @@ class LanTransport(
     private var isAdvertising = false
     private var isDiscovering = false
     private val connectionSemaphore = Semaphore(3)
-    private val approvedSessions = ConcurrentHashMap.newKeySet<String>()
+    private val approvedSessions = ConcurrentHashMap<String, Long>()
     private val sessionProgressMap = ConcurrentHashMap<String, AtomicLong>()
+
+    private fun pruneApprovedSessions(nowMs: Long = System.currentTimeMillis()) {
+        val iterator = approvedSessions.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMs - entry.value > SESSION_APPROVAL_TTL_MS) {
+                iterator.remove()
+            }
+        }
+        while (approvedSessions.size >= MAX_APPROVED_SESSIONS) {
+            val oldest = approvedSessions.entries.minByOrNull { it.value } ?: break
+            approvedSessions.remove(oldest.key, oldest.value)
+        }
+    }
+
+    private fun sessionApprovalKey(sessionId: String, senderDeviceId: String): String =
+        "$sessionId:$senderDeviceId"
+
+    private fun isSessionApproved(key: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val approvedAt = approvedSessions[key] ?: return false
+        if (nowMs - approvedAt > SESSION_APPROVAL_TTL_MS) {
+            approvedSessions.remove(key, approvedAt)
+            return false
+        }
+        return true
+    }
+
+    private fun rememberApprovedSession(key: String, nowMs: Long = System.currentTimeMillis()) {
+        pruneApprovedSessions(nowMs)
+        approvedSessions[key] = nowMs
+    }
 
     val boundPort: Int
         get() = serverSocket?.localPort ?: 0
@@ -406,12 +440,13 @@ class LanTransport(
             val dynamicChunkSize = calculateDynamicChunkSize(rttMs, priority)
             Log.d(TAG, "Dynamic chunk size adapted to ${dynamicChunkSize / 1024} KB (RTT=${rttMs}ms, priority=$priority)")
 
-            // 2. Send Manifest JSON
+            // 2. Send AES-256-GCM Encrypted Manifest JSON (protects filenames & hashes on LAN)
             val manifestJson = json.encodeToString(manifest)
             val manifestBytes = manifestJson.toByteArray(Charsets.UTF_8)
-            outStream.writeByte(OP_MANIFEST.toInt())
-            outStream.writeInt(manifestBytes.size)
-            outStream.write(manifestBytes)
+            val encryptedManifest = CryptoManager.encryptAesGcm(manifestBytes, sessionKey)
+            outStream.writeByte(OP_MANIFEST_ENC.toInt())
+            outStream.writeInt(encryptedManifest.size)
+            outStream.write(encryptedManifest)
             outStream.flush()
 
             // Wait for receiver manifest approval before streaming chunks
@@ -511,9 +546,10 @@ class LanTransport(
                                     }
 
                                     if (workerSessionKey != null) {
-                                        workerOut.writeByte(OP_MANIFEST.toInt())
-                                        workerOut.writeInt(manifestBytes.size)
-                                        workerOut.write(manifestBytes)
+                                        val encWorkerManifest = CryptoManager.encryptAesGcm(manifestBytes, workerSessionKey)
+                                        workerOut.writeByte(OP_MANIFEST_ENC.toInt())
+                                        workerOut.writeInt(encWorkerManifest.size)
+                                        workerOut.write(encWorkerManifest)
                                         workerOut.flush()
 
                                         val wAck = workerIn.readByte()
@@ -767,11 +803,13 @@ class LanTransport(
     ) = withContext(Dispatchers.IO) {
         var currentWriteSession: StorageManager.FileWriteSession? = null
         var manifest: TransferManifest? = null
+        var currentStagingFile: File? = null
+        var currentFinalFile: File? = null
         try {
             val inStream = DataInputStream(BufferedInputStream(socket.getInputStream(), chunkSize))
             val outStream = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
 
-            // 1. Handshake with ECDH (or legacy token fallback)
+            // 1. Handshake with ECDH
             val handshakeOp = inStream.readByte()
             val (sessionId, senderName, sessionKey) = when (handshakeOp) {
                 OP_HANDSHAKE_ECDH_REQ -> {
@@ -807,31 +845,38 @@ class LanTransport(
                 }
             }
 
-            // 2. Read Manifest
+            // 2. Read ECDH-encrypted Manifest (fail closed on unencrypted manifest downgrade)
             val manifestOp = inStream.readByte()
-            if (manifestOp != OP_MANIFEST) {
+            if (manifestOp != OP_MANIFEST_ENC) {
+                Log.w(TAG, "Rejected unencrypted or unexpected manifest opcode: $manifestOp")
                 socket.close()
                 return@withContext
             }
             val manifestLen = inStream.readInt()
-            if (manifestLen <= 0 || manifestLen > 10 * 1024 * 1024) {
+            if (manifestLen <= 28 || manifestLen > 10 * 1024 * 1024) {
                 socket.close()
                 return@withContext
             }
-            val manifestBytes = ByteArray(manifestLen)
-            inStream.readFully(manifestBytes)
+            val encManifestBytes = ByteArray(manifestLen)
+            inStream.readFully(encManifestBytes)
+            val manifestBytes = CryptoManager.decryptAesGcm(encManifestBytes, sessionKey)
 
             val parsedManifest = json.decodeFromString<TransferManifest>(String(manifestBytes, Charsets.UTF_8))
+            if (parsedManifest.sessionId != sessionId) {
+                Log.w(TAG, "Rejected mismatched sessionId in encrypted manifest")
+                socket.close()
+                return@withContext
+            }
             manifest = parsedManifest
 
-            // Ask user for approval if not already approved for this session
-            val isAlreadyApproved = approvedSessions.contains(parsedManifest.sessionId)
-            val approved = if (isAlreadyApproved) {
+            // Ask user for approval if not already approved (bounded & TTL-scoped)
+            val approvalKey = sessionApprovalKey(parsedManifest.sessionId, parsedManifest.senderDeviceId)
+            val approved = if (isSessionApproved(approvalKey)) {
                 true
             } else {
                 val userApproved = onIncomingRequest(parsedManifest)
                 if (userApproved) {
-                    approvedSessions.add(parsedManifest.sessionId)
+                    rememberApprovedSession(approvalKey)
                 }
                 userApproved
             }
@@ -852,8 +897,7 @@ class LanTransport(
             // Map of file metadata by ID
             val manifestMap = parsedManifest.items.associateBy { it.id }
 
-            // 3. Receive Files
-            var currentFile: File? = null
+            // 3. Receive Files (atomic .astron_tmp staging until transfer & SHA-256 complete)
             var currentItem: ManifestItem? = null
             var currentFileBytes = 0L
 
@@ -872,16 +916,25 @@ class LanTransport(
                             relPath,
                             com.astron.app.core.model.DuplicateAction.KEEP_BOTH
                         )
-                        currentFile = target
+                        val staging = storageManager.getStagingFile(target)
+                        if (staging.exists()) staging.delete()
+                        currentFinalFile = target
+                        currentStagingFile = staging
                         currentFileBytes = 0L
                         currentWriteSession?.close()
-                        currentWriteSession = storageManager.openWriteSession(target, 0L)
+                        currentWriteSession = storageManager.openWriteSession(staging, 0L)
                     }
                     OP_FILE_RESUME -> {
                         val fileId = inStream.readUTF()
                         val fileName = inStream.readUTF()
                         val fileSize = inStream.readLong()
                         val resumeOffset = inStream.readLong()
+                        if (resumeOffset < 0L || (fileSize >= 0L && resumeOffset > fileSize)) {
+                            Log.w(TAG, "Rejected invalid resumeOffset=$resumeOffset for size=$fileSize")
+                            outStream.writeByte(OP_CANCEL.toInt())
+                            outStream.flush()
+                            break
+                        }
 
                         currentItem = manifestMap[fileId]
                         val relPath = currentItem?.relativePath ?: ""
@@ -891,10 +944,12 @@ class LanTransport(
                             com.astron.app.core.model.DuplicateAction.KEEP_BOTH,
                             isResume = true
                         )
-                        currentFile = target
+                        val staging = storageManager.getStagingFile(target)
+                        currentFinalFile = target
+                        currentStagingFile = staging
                         currentFileBytes = resumeOffset
                         currentWriteSession?.close()
-                        currentWriteSession = storageManager.openWriteSession(target, resumeOffset)
+                        currentWriteSession = storageManager.openWriteSession(staging, resumeOffset)
                     }
                     OP_CHUNK -> {
                         val chunkLen = inStream.readInt()
@@ -911,7 +966,7 @@ class LanTransport(
                         currentWriteSession?.writeChunk(plainChunk, plainChunk.size)
                         currentFileBytes += plainChunk.size
                         val totalSoFar = sessionTransferred.addAndGet(plainChunk.size.toLong())
-                        currentFile?.let { target ->
+                        (currentFinalFile ?: currentStagingFile)?.let { target ->
                             onProgress(totalSoFar, parsedManifest.totalBytes, target.name)
                         }
                     }
@@ -920,18 +975,27 @@ class LanTransport(
                         currentWriteSession?.close()
                         currentWriteSession = null
 
-                        currentFile?.let { completedFile ->
-                            // Mandatory cryptographic SHA-256 verification
+                        val staging = currentStagingFile
+                        val finalTarget = currentFinalFile
+                        if (staging != null && finalTarget != null) {
+                            // Mandatory cryptographic SHA-256 verification before atomic commit
                             val expectedSha = currentItem?.checksumSha256
                             val isVerified = if (!expectedSha.isNullOrBlank()) {
-                                val actualSha = CryptoManager.computeSha256(completedFile.inputStream())
+                                val actualSha = CryptoManager.computeSha256(staging.inputStream())
                                 CryptoManager.constantTimeEquals(actualSha.lowercase(), expectedSha.lowercase())
                             } else {
                                 false
                             }
-                            onFileCompleted(fileId, completedFile, isVerified)
+                            if (!expectedSha.isNullOrBlank() && !isVerified) {
+                                staging.delete()
+                                onFileCompleted(fileId, finalTarget, false)
+                            } else {
+                                val committed = storageManager.commitStagingFile(staging, finalTarget)
+                                onFileCompleted(fileId, committed, isVerified)
+                            }
                         }
-                        currentFile = null
+                        currentStagingFile = null
+                        currentFinalFile = null
                         currentItem = null
                     }
                     OP_STREAM_DONE -> {
@@ -943,11 +1007,18 @@ class LanTransport(
                     OP_TRANSFER_COMPLETE -> {
                         outStream.writeByte(OP_TRANSFER_COMPLETE.toInt())
                         outStream.flush()
+                        approvedSessions.remove(approvalKey)
                         sessionProgressMap.remove(parsedManifest.sessionId)
                         onTransferCompleted?.invoke(parsedManifest.sessionId)
                         break
                     }
                     OP_CANCEL -> {
+                        currentWriteSession?.close()
+                        currentWriteSession = null
+                        currentStagingFile?.delete()
+                        currentStagingFile = null
+                        currentFinalFile = null
+                        approvedSessions.remove(approvalKey)
                         sessionProgressMap.remove(parsedManifest.sessionId)
                         onTransferFailed?.invoke(parsedManifest.sessionId, "Cancelled by sender")
                         break

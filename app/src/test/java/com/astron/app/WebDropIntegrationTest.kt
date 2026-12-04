@@ -200,6 +200,30 @@ class WebDropIntegrationTest {
                     assertTrue("Status must be 413 Payload Too Large for oversized encrypted payload: $statusLine", statusLine?.contains("413 Payload Too Large") == true)
                 }
 
+                // 6b. Test /api/info alias returns 200 OK JSON and WebDrop HTML avoids false static E2EE claim
+                Socket("127.0.0.1", testPort).use { socket ->
+                    val out = OutputStreamWriter(socket.getOutputStream())
+                    val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+
+                    out.write("GET /api/info?token=$token HTTP/1.1\r\nHost: 127.0.0.1:$testPort\r\n\r\n")
+                    out.flush()
+
+                    val statusLine = reader.readLine()
+                    assertTrue("Status for /api/info must be 200 OK: $statusLine", statusLine?.contains("200 OK") == true)
+                }
+
+                Socket("127.0.0.1", testPort).use { socket ->
+                    val out = OutputStreamWriter(socket.getOutputStream())
+                    val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+
+                    out.write("GET /?token=$token HTTP/1.1\r\nHost: 127.0.0.1:$testPort\r\n\r\n")
+                    out.flush()
+
+                    val body = reader.readText()
+                    assertFalse("Must not statically claim E2EE Zero-Knowledge Active over plain HTTP", body.contains("E2EE Zero-Knowledge Active"))
+                    assertTrue("Must dynamically inspect window.crypto.subtle", body.contains("window.crypto && window.crypto.subtle"))
+                }
+
                 // 7. Test 404 for unknown path (with valid token)
                 Socket("127.0.0.1", testPort).use { socket ->
                     val out = OutputStreamWriter(socket.getOutputStream())

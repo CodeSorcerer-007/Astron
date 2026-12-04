@@ -9,6 +9,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.astron.app.core.model.PeerDevice
@@ -103,8 +104,9 @@ class UsbOtgManager @Inject constructor(
                 try {
                     val isRemovable = Environment.isExternalStorageRemovable(dir)
                     if (isRemovable) {
-                        val total = dir.totalSpace
-                        val free = dir.usableSpace
+                        val stat = StatFs(dir.path)
+                        val total = stat.totalBytes
+                        val free = stat.availableBytes
                         val driveName = dir.parentFile?.parentFile?.name ?: "USB Drive"
                         drives.add(
                             UsbDriveInfo(
@@ -126,22 +128,21 @@ class UsbOtgManager @Inject constructor(
             usbManager?.deviceList?.values?.forEach { usbDevice ->
                 val isMassStorage = isMassStorageDevice(usbDevice)
                 if (isMassStorage && drives.none { it.id.contains(usbDevice.deviceName) }) {
-                    val devName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        usbDevice.productName ?: usbDevice.deviceName
-                    } else usbDevice.deviceName
+                    val devName = usbDevice.productName ?: usbDevice.deviceName
 
                     // If physical device is detected but not in externalDirs, provide app-scoped storage path
                     val appScopedDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
                     val otgFolder = File(appScopedDir ?: context.filesDir, "USB_OTG_Import")
                     otgFolder.mkdirs()
+                    val otgStat = StatFs(otgFolder.path)
 
                     drives.add(
                         UsbDriveInfo(
                             id = "usb_dev_${usbDevice.deviceId}",
                             name = devName,
                             path = otgFolder.absolutePath,
-                            totalSpaceBytes = otgFolder.totalSpace,
-                            freeSpaceBytes = otgFolder.usableSpace,
+                            totalSpaceBytes = otgStat.totalBytes,
+                            freeSpaceBytes = otgStat.availableBytes,
                             isWritable = otgFolder.canWrite()
                         )
                     )

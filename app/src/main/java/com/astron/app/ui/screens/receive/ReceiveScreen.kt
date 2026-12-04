@@ -1,7 +1,12 @@
 package com.astron.app.ui.screens.receive
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -70,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.astron.app.R
 import com.astron.app.core.model.SessionState
+import com.astron.app.core.permissions.PermissionManager
 import com.astron.app.ui.components.CosmicStarfield
 import com.astron.app.ui.components.IncomingTransferDialog
 import com.astron.app.ui.theme.BorderLight
@@ -105,6 +111,31 @@ fun ReceiveScreen(
     val isHceReady = remember { NfcManager.isHceSupported(context) }
     val isNfcReady = remember { NfcManager.isNfcAvailable(context) }
     val accent = CosmicAccent
+
+    val hotspotPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        if (PermissionManager.hasNearbyWifiPermission(context)) {
+            viewModel.clearHotspotError()
+            viewModel.toggleHotspotMode()
+        } else {
+            val permanentlyDenied = activity != null && PermissionManager.getNearbyWifiPermissions().none {
+                androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
+            }
+            if (permanentlyDenied) {
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                }
+                try { context.startActivity(intent) } catch (_: Throwable) {}
+            } else {
+                android.widget.Toast.makeText(
+                    context,
+                    "Location or Nearby Wi-Fi permission is required for Direct Hotspot",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.startReceiver()
@@ -311,7 +342,13 @@ fun ReceiveScreen(
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (isHotspotMode) accent.copy(alpha = 0.15f) else SurfaceLight)
                         .border(1.dp, if (isHotspotMode) accent else BorderLight, RoundedCornerShape(999.dp))
-                        .clickable(role = Role.Switch) { viewModel.toggleHotspotMode() }
+                        .clickable(role = Role.Switch) {
+                            if (!isHotspotMode && !PermissionManager.hasNearbyWifiPermission(context)) {
+                                hotspotPermissionLauncher.launch(PermissionManager.getNearbyWifiPermissions().toTypedArray())
+                            } else {
+                                viewModel.toggleHotspotMode()
+                            }
+                        }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -369,16 +406,37 @@ fun ReceiveScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = stringResource(R.string.receive_wifi_direct_fallback),
-                            color = accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(role = Role.Button) { viewModel.activateWifiDirectFallback() }
-                                .padding(vertical = 4.dp, horizontal = 6.dp)
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!PermissionManager.hasNearbyWifiPermission(context)) {
+                                Text(
+                                    text = "Grant Permission",
+                                    color = CosmicCyan,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(role = Role.Button) {
+                                            hotspotPermissionLauncher.launch(
+                                                PermissionManager.getNearbyWifiPermissions().toTypedArray()
+                                            )
+                                        }
+                                        .padding(vertical = 4.dp, horizontal = 6.dp)
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.receive_wifi_direct_fallback),
+                                color = accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(role = Role.Button) { viewModel.activateWifiDirectFallback() }
+                                    .padding(vertical = 4.dp, horizontal = 6.dp)
+                            )
+                        }
                     }
                 }
 

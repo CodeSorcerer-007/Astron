@@ -1,5 +1,6 @@
 package com.astron.app.ui.screens.filebrowser
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.astron.app.core.model.TransferItem
@@ -7,12 +8,15 @@ import com.astron.app.core.storage.BrowserFileItem
 import com.astron.app.core.storage.FileBrowserManager
 import com.astron.app.core.storage.FileCategory
 import com.astron.app.core.storage.FileSortOrder
+import com.astron.app.core.storage.StorageManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class FileBrowserUiState(
@@ -31,7 +35,8 @@ data class FileBrowserUiState(
 
 @HiltViewModel
 class FileBrowserViewModel @Inject constructor(
-    private val fileBrowserManager: FileBrowserManager
+    private val fileBrowserManager: FileBrowserManager,
+    private val storageManager: StorageManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FileBrowserUiState())
@@ -101,6 +106,21 @@ class FileBrowserViewModel @Inject constructor(
             try {
                 val prepared = fileBrowserManager.prepareTransferItems(selected)
                 onReady(prepared)
+            } finally {
+                _uiState.update { it.copy(isPreparingSelection = false) }
+            }
+        }
+    }
+
+    fun confirmSafSelection(uris: List<Uri>, onReady: (List<TransferItem>) -> Unit) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPreparingSelection = true) }
+            try {
+                val items = withContext(Dispatchers.IO) {
+                    uris.map { uri -> storageManager.queryTransferItem(uri) }
+                }
+                onReady(items)
             } finally {
                 _uiState.update { it.copy(isPreparingSelection = false) }
             }

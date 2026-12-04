@@ -229,6 +229,10 @@ fun HomeScreen(
                 onNavigateToSettings = {
                     showDiagnosticsSheet = false
                     onNavigateToSettings()
+                },
+                onOpenPermissions = {
+                    showDiagnosticsSheet = false
+                    showPermissionSheet = true
                 }
             )
         }

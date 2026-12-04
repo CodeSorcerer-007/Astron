@@ -379,7 +379,7 @@ fun TransmitOpticalView(
                                 if (isSelected) CosmicCyan.copy(alpha = 0.16f) else SurfaceHover
                             )
                             .border(
-                                width = if (isSelected) 1.5.dp else 0.dp,
+                                width = 1.5.dp,
                                 color = if (isSelected) CosmicCyan else Color.Transparent,
                                 shape = RoundedCornerShape(10.dp)
                             )
@@ -400,11 +400,11 @@ fun TransmitOpticalView(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = density.description,
                 color = TextSecondary,
-                fontSize = 10.sp
+                fontSize = 11.sp
             )
         }
 

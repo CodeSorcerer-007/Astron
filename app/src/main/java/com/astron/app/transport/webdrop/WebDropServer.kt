@@ -1,43 +1,65 @@
 package com.astron.app.transport.webdrop
 
 import android.content.Context
-import android.net.Uri
 import android.util.Log
+import androidx.core.net.toUri
 import com.astron.app.core.model.TransferItem
-import com.astron.app.core.model.TransferManifest
 import com.astron.app.core.security.CryptoManager
 import com.astron.app.core.storage.StorageManager
 import com.astron.app.core.util.NetworkUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
-import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
-import java.util.UUID
 import javax.crypto.Cipher
-import javax.crypto.CipherInputStream
 import javax.crypto.spec.GCMParameterSpec
 
 class WebDropServer(
-    private val context: Context,
+    context: Context,
     private val storageManager: StorageManager
 ) {
+    private val appContext: Context = context.applicationContext ?: context
+
+    @Serializable
+    private data class WebDropStatusPayload(
+        val deviceName: String,
+        val filesCount: Int
+    )
+
+    @Serializable
+    private data class WebDropUploadAck(
+        val status: String,
+        val file: String
+    )
+
     companion object {
         const val TAG = "WebDropServer"
         const val DEFAULT_PORT = 8080
         const val MAX_UPLOAD_BYTES = 10L * 1024 * 1024 * 1024 // 10 GB
 
+        private val jsonSerializer = Json
+
         @Volatile
-        var activeInstance: WebDropServer? = null
+        var activeDisplayUrl: String? = null
+            private set
+
+        @Volatile
+        private var stopActiveCallback: (() -> Unit)? = null
+
+        fun stopActiveServer() {
+            stopActiveCallback?.invoke()
+        }
 
         fun htmlEscape(s: String): String =
             s.replace("&", "&amp;")
@@ -101,9 +123,10 @@ class WebDropServer(
                 bind(InetSocketAddress(port))
             }
             isRunning = true
-            activeInstance = this@WebDropServer
+            activeDisplayUrl = displayUrl
+            stopActiveCallback = { stopServer() }
             onServerReady()
-            Log.d(TAG, "WebDrop server running at: $webDropUrl")
+            Log.d(TAG, "WebDrop server listening at: ${displayUrl ?: "127.0.0.1:$actualPort"}")
 
             while (isRunning) {
                 val client = try {
@@ -126,8 +149,9 @@ class WebDropServer(
 
     fun stopServer() {
         isRunning = false
-        if (activeInstance === this) {
-            activeInstance = null
+        if (activeDisplayUrl == displayUrl || activeDisplayUrl != null) {
+            activeDisplayUrl = null
+            stopActiveCallback = null
         }
         try {
             executor?.shutdownNow()
@@ -219,9 +243,13 @@ class WebDropServer(
                 when {
                     path == "/" -> serveWebClientHtml(outStream, requestOrigin)
                     path == "/logo.png" || path == "/favicon.ico" -> serveLogo(outStream, requestOrigin)
-                    path == "/api/status" -> {
-                        val safeDevice = htmlEscape(deviceName)
-                        val json = "{\"deviceName\":\"$safeDevice\",\"filesCount\":${sharedFiles.size}}"
+                    path == "/api/status" || path == "/api/info" -> {
+                        val json = jsonSerializer.encodeToString(
+                            WebDropStatusPayload(
+                                deviceName = deviceName,
+                                filesCount = sharedFiles.size
+                            )
+                        )
                         send200Json(outStream, json, requestOrigin)
                     }
                     path.startsWith("/download/") -> {
@@ -270,8 +298,8 @@ class WebDropServer(
                         send400(outStream, "Payload too small for encrypted stream", requestOrigin)
                         return
                     }
-                    val tempEncFile = File.createTempFile("wb_enc_", ".tmp", targetFile.parentFile)
-                    val tempDecFile = File.createTempFile("wb_dec_", ".tmp", targetFile.parentFile)
+                    val tempEncFile = File.createTempFile("wb_enc_", ".astron_tmp", targetFile.parentFile)
+                    val tempDecFile = File.createTempFile("wb_dec_", ".astron_tmp", targetFile.parentFile)
                     try {
                         tempEncFile.outputStream().use { fos ->
                             val buffer = ByteArray(64 * 1024)
@@ -328,10 +356,7 @@ class WebDropServer(
                             }
                         }
 
-                        if (!tempDecFile.renameTo(targetFile)) {
-                            tempDecFile.copyTo(targetFile, overwrite = true)
-                            tempDecFile.delete()
-                        }
+                        storageManager.commitStagingFile(tempDecFile, targetFile)
                     } catch (t: Throwable) {
                         tempDecFile.delete()
                         send400(outStream, "Failed to decrypt upload payload: invalid key or corrupted stream", requestOrigin)
@@ -341,21 +366,33 @@ class WebDropServer(
                         tempDecFile.delete()
                     }
                 } else {
-                    targetFile.outputStream().use { fos ->
-                        val buffer = ByteArray(64 * 1024)
-                        var bytesRemaining = contentLength
-                        while (bytesRemaining > 0) {
-                            val toRead = minOf(buffer.size.toLong(), bytesRemaining).toInt()
-                            val read = inStream.read(buffer, 0, toRead)
-                            if (read == -1) break
-                            fos.write(buffer, 0, read)
-                            bytesRemaining -= read
+                    val tempUploadFile = File.createTempFile("wb_plain_", ".astron_tmp", targetFile.parentFile)
+                    try {
+                        tempUploadFile.outputStream().use { fos ->
+                            val buffer = ByteArray(64 * 1024)
+                            var bytesRemaining = contentLength
+                            while (bytesRemaining > 0) {
+                                val toRead = minOf(buffer.size.toLong(), bytesRemaining).toInt()
+                                val read = inStream.read(buffer, 0, toRead)
+                                if (read == -1) break
+                                fos.write(buffer, 0, read)
+                                bytesRemaining -= read
+                            }
+                            fos.flush()
+                            if (bytesRemaining > 0) {
+                                send400(outStream, "Premature end of upload stream", requestOrigin)
+                                return
+                            }
                         }
+                        storageManager.commitStagingFile(tempUploadFile, targetFile)
+                    } finally {
+                        tempUploadFile.delete()
                     }
                 }
 
                 onFileUploaded(targetFile)
-                send200Json(outStream, "{\"status\":\"ok\",\"file\":\"${targetFile.name}\"}", requestOrigin)
+                val ackJson = jsonSerializer.encodeToString(WebDropUploadAck(status = "ok", file = targetFile.name))
+                send200Json(outStream, ackJson, requestOrigin)
             } else {
                 send404(outStream, requestOrigin)
             }
@@ -397,6 +434,8 @@ class WebDropServer(
 
     private fun serveWebClientHtml(out: OutputStream, origin: String? = null) {
         val safeDeviceName = htmlEscape(deviceName)
+        val encodedTokenJson = jsonSerializer.encodeToString(sessionToken)
+        val encodedDeviceNameJson = jsonSerializer.encodeToString(deviceName)
         val fileCards = sharedFiles.joinToString("\n") { file ->
             val safeFileName = htmlEscape(file.name)
             val safeMime = htmlEscape(file.mimeType)
@@ -477,7 +516,7 @@ class WebDropServer(
                     <p class="sub">Connected to <strong>$safeDeviceName</strong></p>
                     <div class="chips-row">
                         <div class="badge">🪐 Direct P2P Session</div>
-                        <div class="badge badge-e2ee">🛡️ E2EE Zero-Knowledge Active</div>
+                        <div class="badge" id="securityBadge">🛡️ Token-Authenticated LAN Stream</div>
                     </div>
                 </header>
 
@@ -488,7 +527,7 @@ class WebDropServer(
                 <div class="upload-box" id="uploadBox" onclick="document.getElementById('fileInput').click()">
                     <div class="upload-icon">↑</div>
                     <div class="upload-text">Click or drag files here to send</div>
-                    <div class="upload-sub">Files will be encrypted &amp; saved to $safeDeviceName</div>
+                    <div class="upload-sub" id="uploadSub">Files will be sent &amp; saved to $safeDeviceName</div>
                     <input type="file" id="fileInput" multiple onchange="handleFiles(this.files)">
                     <div class="progress-bar" id="progressBar"><div class="progress-fill" id="progressFill"></div></div>
                     <div class="telemetry-row" id="telemetryRow">
@@ -498,7 +537,7 @@ class WebDropServer(
                 </div>
 
                 <div class="security-toggle-wrap">
-                    <span>🔒 Client-Side AES-256-GCM Pre-Encryption</span>
+                    <span id="securityToggleLabel">🔒 Client-Side AES-256-GCM Pre-Encryption (&lt; 50 MB)</span>
                     <input type="checkbox" id="e2eeCheckbox" checked style="accent-color:var(--cyan);width:18px;height:18px;cursor:pointer;">
                 </div>
             </div>
@@ -547,8 +586,39 @@ class WebDropServer(
                     requestAnimationFrame(render);
                 })();
 
-                // 2. Client-Side Web Cryptography / SubtleCrypto Helper
-                const sessionToken = '$sessionToken';
+                // 2. Client-Side Web Cryptography / SubtleCrypto Capability Check
+                const sessionToken = $encodedTokenJson;
+                const targetDeviceName = $encodedDeviceNameJson;
+                const webCryptoSupported = Boolean(window.crypto && window.crypto.subtle);
+                (function initSecurityBadge() {
+                    const badge = document.getElementById('securityBadge');
+                    const checkbox = document.getElementById('e2eeCheckbox');
+                    const toggleLabel = document.getElementById('securityToggleLabel');
+                    const uploadSub = document.getElementById('uploadSub');
+                    if (webCryptoSupported) {
+                        if (badge) {
+                            badge.classList.add('badge-e2ee');
+                            badge.textContent = '🔐 Client AES-GCM Ready (< 50 MB)';
+                        }
+                        if (uploadSub) {
+                            uploadSub.textContent = 'Files < 50 MB use AES-256-GCM pre-encryption; larger files stream over LAN to ' + targetDeviceName;
+                        }
+                    } else {
+                        if (badge) {
+                            badge.textContent = '🛡️ Token-Gated LAN Stream (Browser Crypto requires HTTPS)';
+                        }
+                        if (checkbox) {
+                            checkbox.checked = false;
+                            checkbox.disabled = true;
+                        }
+                        if (toggleLabel) {
+                            toggleLabel.textContent = 'ℹ️ Client Pre-Encryption unavailable over plain HTTP LAN';
+                        }
+                        if (uploadSub) {
+                            uploadSub.textContent = 'Files stream over token-authenticated local Wi-Fi to ' + targetDeviceName;
+                        }
+                    }
+                })();
                 try {
                     document.cookie = "astron_token=" + encodeURIComponent(sessionToken) + "; path=/; max-age=86400";
                     sessionStorage.setItem('astron_token', sessionToken);
@@ -651,7 +721,7 @@ class WebDropServer(
                         let payload = file;
                         let isEncrypted = false;
 
-                        if (e2eeEnabled && window.crypto && window.crypto.subtle && file.size < 50 * 1024 * 1024) {
+                        if (e2eeEnabled && webCryptoSupported && file.size < 50 * 1024 * 1024) {
                             try {
                                 const key = await deriveAesKey(sessionToken);
                                 const iv = window.crypto.getRandomValues(new Uint8Array(12));
@@ -667,8 +737,10 @@ class WebDropServer(
                                 payload = new Blob([combined]);
                                 isEncrypted = true;
                             } catch (e) {
-                                console.warn('Pre-encryption fallback to standard TLS/LAN stream', e);
+                                console.warn('Pre-encryption failed; streaming via token-authenticated LAN channel', e);
                             }
+                        } else if (e2eeEnabled && webCryptoSupported && file.size >= 50 * 1024 * 1024) {
+                            console.info('File >= 50 MB: streaming directly via token-authenticated LAN channel');
                         }
 
                         await new Promise((resolve, reject) => {
@@ -713,7 +785,7 @@ class WebDropServer(
                         telemetryRow.style.display = 'none';
                         fill.style.width = '0%';
                         const toast = document.createElement('div');
-                        toast.textContent = '⚡ ' + files.length + ' file(s) delivered to $safeDeviceName!';
+                        toast.textContent = '⚡ ' + files.length + ' file(s) delivered to ' + targetDeviceName + '!';
                         toast.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#00E5FF;color:#070A12;padding:12px 24px;border-radius:999px;font-weight:700;font-size:14px;box-shadow:0 8px 30px rgba(0,229,255,0.4);z-index:9999;transition:all 0.3s ease;';
                         document.body.appendChild(toast);
                         setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 400); }, 3500);
@@ -737,7 +809,7 @@ class WebDropServer(
 
     private fun serveFileDownload(item: TransferItem, out: OutputStream, origin: String? = null) {
         try {
-            val uri = Uri.parse(item.uriString)
+            val uri = item.uriString.toUri()
             val stream = try {
                 storageManager.openInputStreamAtOffset(uri, 0L)
             } catch (t: Throwable) {
@@ -878,16 +950,16 @@ class WebDropServer(
         try {
             val bytes = runCatching {
                 val tv = android.util.TypedValue()
-                context.resources.getValue(com.astron.app.R.drawable.astron_logo, tv, true)
+                appContext.resources.getValue(com.astron.app.R.drawable.astron_logo, tv, true)
                 val path = tv.string?.toString()
                 if (!path.isNullOrBlank()) {
-                    context.assets.openNonAssetFd(tv.assetCookie, path).createInputStream().use { it.readBytes() }
+                    appContext.assets.openNonAssetFd(tv.assetCookie, path).createInputStream().use { it.readBytes() }
                 } else {
                     null
                 }
             }.getOrNull() ?: ByteArrayOutputStream().use { baos ->
                 val bmp = android.graphics.BitmapFactory.decodeResource(
-                    context.resources,
+                    appContext.resources,
                     com.astron.app.R.drawable.astron_logo
                 ) ?: throw IllegalStateException("Logo bitmap unavailable")
                 bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, baos)

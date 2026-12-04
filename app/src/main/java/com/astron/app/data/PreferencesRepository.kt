@@ -34,6 +34,7 @@ class PreferencesRepository(private val context: Context) {
     private val KEY_SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
     private val KEY_RELAY_HOST = stringPreferencesKey("relay_host")
     private val KEY_RELAY_PORT = intPreferencesKey("relay_port")
+    private val KEY_RELAY_USE_TLS = booleanPreferencesKey("relay_use_tls")
 
     val deviceNameFlow: Flow<String> = context.dataStore.data
         .catch { exception ->
@@ -104,6 +105,14 @@ class PreferencesRepository(private val context: Context) {
             prefs[KEY_RELAY_PORT] ?: 443
         }
 
+    val relayUseTlsFlow: Flow<Boolean> = context.dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { prefs ->
+            prefs[KEY_RELAY_USE_TLS] ?: true
+        }
+
     suspend fun setDeviceName(name: String) {
         context.dataStore.edit { prefs ->
             prefs[KEY_DEVICE_NAME] = name.trim()
@@ -140,15 +149,17 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setRelayEndpoint(host: String, port: Int) {
+    suspend fun setRelayEndpoint(host: String, port: Int, useTls: Boolean = true) {
         context.dataStore.edit { prefs ->
             val trimmed = host.trim()
             if (trimmed.isBlank()) {
                 prefs.remove(KEY_RELAY_HOST)
                 prefs.remove(KEY_RELAY_PORT)
+                prefs.remove(KEY_RELAY_USE_TLS)
             } else {
                 prefs[KEY_RELAY_HOST] = trimmed
                 prefs[KEY_RELAY_PORT] = port.coerceIn(1, 65535)
+                prefs[KEY_RELAY_USE_TLS] = useTls
             }
         }
     }

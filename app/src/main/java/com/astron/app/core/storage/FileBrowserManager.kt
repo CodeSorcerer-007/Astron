@@ -2,6 +2,7 @@ package com.astron.app.core.storage
 
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.database.Cursor
@@ -200,11 +201,32 @@ class FileBrowserManager @Inject constructor(
     }
 
     private fun queryDownloads(): List<BrowserFileItem> {
-        val downloadFolder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val items = mutableListOf<BrowserFileItem>()
+        val seenKeys = HashSet<String>()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val projection = arrayOf(
+                MediaStore.Downloads._ID,
+                MediaStore.Downloads.DISPLAY_NAME,
+                MediaStore.Downloads.SIZE,
+                MediaStore.Downloads.MIME_TYPE,
+                MediaStore.Downloads.DATE_MODIFIED
+            )
+            queryMediaStore(
+                contentUri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection = projection,
+                category = FileCategory.DOWNLOADS
+            ).forEach { mediaItem ->
+                if (seenKeys.add("${mediaItem.name}:${mediaItem.size}")) {
+                    items.add(mediaItem)
+                }
+            }
+        }
+
+        val downloadFolder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         if (downloadFolder.exists() && downloadFolder.isDirectory) {
             downloadFolder.listFiles()?.forEach { file ->
-                if (file.isFile) {
+                if (file.isFile && seenKeys.add("${file.name}:${file.length()}")) {
                     items.add(
                         BrowserFileItem(
                             id = file.absolutePath,
@@ -262,30 +284,38 @@ class FileBrowserManager @Inject constructor(
         val list = mutableListOf<BrowserFileItem>()
         val pm = context.packageManager
 
-        // 1. Installed non-system apps
+        // 1. Launchable non-system apps (uses <queries> LAUNCHER intent cleanly on Android 11+)
         try {
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                PackageManager.PackageInfoFlags.of(0)
-            } else {
-                0
-            }
-            val installedPackages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getInstalledPackages(flags as PackageManager.PackageInfoFlags)
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolvedActivities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
             } else {
                 @Suppress("DEPRECATION")
-                pm.getInstalledPackages(flags as Int)
+                pm.queryIntentActivities(launcherIntent, 0)
             }
+            val seenPackages = HashSet<String>()
 
-            for (pkg in installedPackages) {
-                val appInfo = pkg.applicationInfo ?: continue
+            for (resolveInfo in resolvedActivities) {
+                val appInfo = resolveInfo.activityInfo?.applicationInfo ?: continue
+                val packageName = appInfo.packageName
+                if (!seenPackages.add(packageName)) continue
+
                 // Exclude system apps unless updated
                 val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
-                        (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                    (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
                 if (isSystem) continue
 
                 val sourceDir = appInfo.sourceDir ?: continue
                 val apkFile = File(sourceDir)
                 if (apkFile.exists()) {
+                    val pkgInfo = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pm.getPackageInfo(packageName, 0)
+                        }
+                    } catch (_: Throwable) { null }
                     val splitFiles = appInfo.splitSourceDirs
                         ?.map { File(it) }
                         ?.filter { it.exists() }
@@ -293,11 +323,11 @@ class FileBrowserManager @Inject constructor(
                     val splitPathList = splitFiles.map { it.absolutePath }
                     val totalSize = apkFile.length() + splitFiles.sumOf { it.length() }
                     val appLabel = pm.getApplicationLabel(appInfo).toString()
-                    val versionName = pkg.versionName ?: "1.0"
+                    val versionName = pkgInfo?.versionName ?: "1.0"
                     val isSplit = splitPathList.isNotEmpty()
                     list.add(
                         BrowserFileItem(
-                            id = pkg.packageName,
+                            id = packageName,
                             name = if (isSplit) "$appLabel-$versionName.apks" else "$appLabel-$versionName.apk",
                             size = totalSize,
                             mimeType = if (isSplit) "application/zip" else "application/vnd.android.package-archive",
@@ -305,7 +335,7 @@ class FileBrowserManager @Inject constructor(
                             dateModified = apkFile.lastModified(),
                             category = FileCategory.APKS,
                             isAppPackage = true,
-                            packageName = pkg.packageName,
+                            packageName = packageName,
                             appVersion = versionName,
                             splitPaths = splitPathList
                         )

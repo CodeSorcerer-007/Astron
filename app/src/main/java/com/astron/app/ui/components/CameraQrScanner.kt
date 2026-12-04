@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -214,7 +215,7 @@ fun CameraQrScanner(
                 modifier = Modifier
                     .fillMaxWidth(0.9f)
                     .height(2.dp)
-                    .offset(y = laserOffset.dp)
+                    .offset { IntOffset(0, laserOffset.dp.roundToPx()) }
                     .background(
                         Brush.horizontalGradient(
                             listOf(

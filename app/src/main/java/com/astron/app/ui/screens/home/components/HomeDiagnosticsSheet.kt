@@ -18,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -35,9 +36,12 @@ import androidx.compose.ui.unit.sp
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.astron.app.core.model.TransferPriority
 import com.astron.app.core.nfc.NfcManager
+import com.astron.app.core.permissions.PermissionManager
 import com.astron.app.core.util.NetworkUtils
 import com.astron.app.transport.CapabilityDetector
+import com.astron.app.transport.lan.LanTransport
 import com.astron.app.transport.webdrop.WebDropServer
 import com.astron.app.ui.theme.CosmicCyan
 import com.astron.app.ui.theme.ErrorAccent
@@ -54,18 +58,11 @@ fun HomeDiagnosticsSheet(
     totalStorage: Long,
     freeStorage: Long,
     onDismiss: () -> Unit,
-    onNavigateToSettings: () -> Unit
+    onNavigateToSettings: () -> Unit,
+    onOpenPermissions: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val caps = remember(localIp) { CapabilityDetector.refresh(context) }
-    val activeWebDropUrl = WebDropServer.activeInstance?.displayUrl
-    val hasHce = remember { NfcManager.isHceSupported(context) }
-    val staApConcurrent = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            runCatching { wm?.isStaApConcurrencySupported ?: false }.getOrDefault(false)
-        } else false
-    }
+    val allPermissionsGranted = remember { PermissionManager.hasAllRequiredPermissions(context) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -107,20 +104,30 @@ fun HomeDiagnosticsSheet(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            DiagnosticItem("Device Identity", "$deviceName (${android.os.Build.MODEL})")
-            DiagnosticItem("Local IPv4 Address", localIp ?: "No active Wi-Fi interface")
-            DiagnosticItem("Network Type", caps.networkType.name)
-            DiagnosticItem("LAN Socket Port", "TCP 52737 (ECDH P-256 + AES-256-GCM)")
-            DiagnosticItem("Web Drop Server", activeWebDropUrl ?: "Standby (starts on Web Drop screen)")
-            DiagnosticItem("Wi-Fi Direct / Aware", "Direct: ${if (caps.hasWifiDirect) "Supported" else "No"} • Aware: ${if (caps.hasWifiAware) "Supported" else "No"}")
-            DiagnosticItem("STA + AP Hotspot", if (staApConcurrent) "Dual-Concurrency Supported" else "Single-Radio (Exclusive SoftAP)")
-            DiagnosticItem("Bluetooth / BLE / NFC", "BLE: ${if (caps.hasBle) "Supported" else "No"} • NFC HCE: ${if (hasHce) "Active" else if (caps.hasNfc) "Reader Only" else "No"}")
-            DiagnosticItem("USB Host / OTG", if (caps.hasUsbDriveAttached) "Drive Mounted" else if (caps.hasUsbHost) "Host Ready (No Drive)" else "Unsupported")
-            DiagnosticItem("Chunk Adaptation", "32 KB – 512 KB (RTT & priority adaptive)")
-            DiagnosticItem("Integrity Policy", "SHA-256 Verification (LAN/Optical) • CRC32 FEC")
-            DiagnosticItem("Storage Remaining", "${NetworkUtils.formatBytes(freeStorage)} free of ${NetworkUtils.formatBytes(totalStorage)}")
+            LiveDiagnosticsList(
+                deviceName = deviceName,
+                localIp = localIp,
+                totalStorage = totalStorage,
+                freeStorage = freeStorage
+            )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (!allPermissionsGranted && onOpenPermissions != null) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenPermissions()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Configure App Permissions", color = CosmicCyan, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             Button(
                 onClick = {
@@ -137,6 +144,54 @@ fun HomeDiagnosticsSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+fun LiveDiagnosticsList(
+    deviceName: String,
+    localIp: String?,
+    totalStorage: Long? = null,
+    freeStorage: Long? = null,
+    relayEndpoint: String? = null,
+    transferPriority: TransferPriority? = null
+) {
+    val context = LocalContext.current
+    val caps = remember(localIp) { CapabilityDetector.refresh(context) }
+    val activeWebDropUrl = WebDropServer.activeDisplayUrl
+    val hasHce = remember { NfcManager.isHceSupported(context) }
+    val staApConcurrent = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            runCatching { wm?.isStaApConcurrencySupported ?: false }.getOrDefault(false)
+        } else false
+    }
+    val allPermsGranted = remember { PermissionManager.hasAllRequiredPermissions(context) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        DiagnosticItem("Device Identity", "$deviceName (${Build.MODEL})")
+        DiagnosticItem("Local IPv4 Address", localIp ?: "No active Wi-Fi interface")
+        DiagnosticItem("Network Type", caps.networkType.name)
+        DiagnosticItem("LAN Socket Port", "TCP 52737 (ECDH P-256 + AES-256-GCM)")
+        DiagnosticItem("Web Drop Server", activeWebDropUrl ?: "Standby (starts on Web Drop screen)")
+        if (relayEndpoint != null) {
+            DiagnosticItem("Relay Server", relayEndpoint.ifBlank { "Unconfigured" })
+        }
+        DiagnosticItem("Wi-Fi Direct / Aware", "Direct: ${if (caps.hasWifiDirect) "Supported" else "No"} • Aware: ${if (caps.hasWifiAware) "Supported" else "No"}")
+        DiagnosticItem("STA + AP Hotspot", if (staApConcurrent) "Concurrent Supported" else "Single-Radio (Exclusive SoftAP)")
+        DiagnosticItem("Bluetooth / BLE / NFC", "BLE: ${if (caps.hasBle) "Supported" else "No"} • NFC HCE: ${if (hasHce) "Active" else if (caps.hasNfc) "Reader Only" else "No"}")
+        DiagnosticItem("USB Host / OTG", if (caps.hasUsbDriveAttached) "Drive Mounted" else if (caps.hasUsbHost) "Host Ready (No Drive)" else "Unsupported")
+        if (transferPriority != null) {
+            val baseChunkKb = LanTransport.getChunkBufferSize(transferPriority) / 1024
+            DiagnosticItem("Base Chunk Size", "$baseChunkKb KB (${transferPriority.title})")
+        } else {
+            DiagnosticItem("Chunk Adaptation", "32 KB – 512 KB (RTT & priority adaptive)")
+        }
+        DiagnosticItem("Integrity Policy", "SHA-256 Verification (LAN/Optical) • .astron_tmp Atomic Commit")
+        DiagnosticItem("Permissions", if (allPermsGranted) "All Core Permissions Granted" else "Some Optional Permissions Pending")
+        if (totalStorage != null && freeStorage != null) {
+            DiagnosticItem("Storage Remaining", "${NetworkUtils.formatBytes(freeStorage)} free of ${NetworkUtils.formatBytes(totalStorage)}")
         }
     }
 }

@@ -19,9 +19,7 @@ object PermissionManager {
         } else {
             @Suppress("DEPRECATION")
             perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
-            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
-                perms.add(Manifest.permission.ACCESS_FINE_LOCATION)
-            }
+            perms.add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             perms.add(Manifest.permission.BLUETOOTH_SCAN)
@@ -36,21 +34,29 @@ object PermissionManager {
      * Storage and media permissions needed for in-app media / document browsing.
      */
     fun getStoragePermissions(): List<String> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            listOf(
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> listOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_AUDIO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            )
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> listOf(
                 Manifest.permission.READ_MEDIA_IMAGES,
                 Manifest.permission.READ_MEDIA_VIDEO,
                 Manifest.permission.READ_MEDIA_AUDIO
             )
-        } else if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
-            @Suppress("DEPRECATION")
-            listOf(
-                Manifest.permission.READ_EXTERNAL_STORAGE,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q -> {
+                @Suppress("DEPRECATION")
+                listOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+            }
+            else -> {
+                @Suppress("DEPRECATION")
+                listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
         }
     }
 
@@ -87,6 +93,20 @@ object PermissionManager {
     }
 
     /**
+     * Location / nearby Wi-Fi permissions required for Local Hotspot & Wi-Fi Direct.
+     */
+    fun getNearbyWifiPermissions(): List<String> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+            listOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        }
+    }
+
+    /**
      * Checks if a specific permission is granted.
      */
     fun hasPermission(context: Context, permission: String): Boolean {
@@ -97,14 +117,34 @@ object PermissionManager {
      * Checks if storage and media browsing permissions are granted.
      */
     fun hasStoragePermissions(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            hasPermission(context, Manifest.permission.READ_MEDIA_IMAGES) ||
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                hasPermission(context, Manifest.permission.READ_MEDIA_IMAGES) ||
+                    hasPermission(context, Manifest.permission.READ_MEDIA_VIDEO) ||
+                    hasPermission(context, Manifest.permission.READ_MEDIA_AUDIO) ||
+                    hasPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                hasPermission(context, Manifest.permission.READ_MEDIA_IMAGES) ||
                     hasPermission(context, Manifest.permission.READ_MEDIA_VIDEO) ||
                     hasPermission(context, Manifest.permission.READ_MEDIA_AUDIO)
-        } else {
-            @Suppress("DEPRECATION")
-            hasPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            else -> {
+                @Suppress("DEPRECATION")
+                hasPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
         }
+    }
+
+    /**
+     * Returns true on Android 14+ when the user granted only Selected Photos Access.
+     */
+    fun hasPartialStorageAccessOnly(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        val partial = hasPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        val fullMedia = hasPermission(context, Manifest.permission.READ_MEDIA_IMAGES) &&
+            hasPermission(context, Manifest.permission.READ_MEDIA_VIDEO)
+        return partial && !fullMedia
     }
 
     /**
@@ -132,13 +172,13 @@ object PermissionManager {
     }
 
     /**
-     * Checks if nearby Wi-Fi / LAN permission is granted.
+     * Checks if nearby Wi-Fi / LAN permission is granted (NEARBY_WIFI_DEVICES on 13+, Fine Location on <= 12).
      */
     fun hasNearbyWifiPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             hasPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES)
         } else {
-            true
+            hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
         }
     }
 
