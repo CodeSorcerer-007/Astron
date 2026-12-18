@@ -13,15 +13,15 @@ Create a 20-second, 1920×1080 @ 30fps launch showcase video for **Astron v1.0.0
 
 ## Source Material
 - Project root: `e:\Astron`
-- Primary files read: `README.md`, `app/src/main/java/com/astron/app/ui/theme/Color.kt`, `app/src/main/java/com/astron/app/core/model/Models.kt`, `app/src/main/java/com/astron/app/core/nfc/AstronNfcHceService.kt`, `docs/TEST_REPORT.md`, `Logo.png`
+- Primary files read: `README.md`, `screenshots/*.png`, `app/src/main/java/com/astron/app/ui/theme/Color.kt`, `app/src/main/java/com/astron/app/core/model/Models.kt`, `app/src/main/java/com/astron/app/core/nfc/AstronNfcHceService.kt`, `docs/TEST_REPORT.md`, `Logo.png`
 - Product name: **Astron v1.0.0**
-- Tagline / strongest factual claim: **Local-First • AES-256-GCM + ECDH P-256 • 12 Transports • 4.7 MB R8 Release**
+- Tagline / strongest factual claim: **Local-First • AES-256-GCM + ECDH P-256 • 12 Transports • 4.55 MB R8 Release**
 - Copy that must appear verbatim:
   - `YOUR FILES SHOULDN'T NEED A CLOUD.`
   - `ASTRON v1.0.0`
   - `12 TRANSPORTS. ZERO FAKE STUBS.`
-  - `165 JVM Tests (28 Suites) • 8/8 Pixel 3a XL Instrumentation`
-  - `0 Lint Errors • GitHub CI Green • 4.7 MB R8 Release APK`
+  - `188 / 32 JVM Unit Tests • 8 / 8 Pixel 3a XL UI`
+  - `0 Errors Lint & GitHub CI • 4.55 MB R8 Minified APK`
   - `github.com/CodeSorcerer-007/Astron`
 
 ## Creative Direction
@@ -54,10 +54,10 @@ Create a 20-second, 1920×1080 @ 30fps launch showcase video for **Astron v1.0.0
 
 ## Storyboard
 1. `scene-1-hook` (`0.00s – 2.75s`) — Alert pills + *"YOUR FILES SHOULDN'T NEED A CLOUD."*
-2. `scene-2-reveal` (`2.70s – 7.00s`) — Circular Logo reveal + Swiss Light & Cosmic Obsidian Dark Home cards.
-3. `scene-3-flow` (`6.95s – 12.10s`) — Split `.apks` Explorer selection → NFC Type 4 HCE + HAL-safe Direct Hotspot toggle → Holographic gauge sweep (`Up to 3 TCP Streams • 32–512 KB • Room WAL`).
+2. `scene-2-reveal` (`2.70s – 7.00s`) — Circular Logo reveal flanked by real Pixel 3a XL Swiss Light & Cosmic Obsidian Dark Home screenshots.
+3. `scene-3-flow` (`6.95s – 12.10s`) — Real Pixel 3a XL Explorer & Receive QR screenshots + NFC Type 4 HCE toggle → Holographic gauge sweep (`Up to 3 TCP Streams • 32–512 KB • Room WAL`).
 4. `scene-4-transports` (`12.00s – 16.45s`) — `"12 TRANSPORTS. ZERO FAKE STUBS."` 2×3 staggered SVG-icon card matrix.
-5. `scene-5-outro` (`16.38s – 20.00s`) — SHA-256 emerald shockwaves + 165 unit / 8 device / 0 lint / GitHub CI / 4.7 MB APK verification badges + Astron lockup.
+5. `scene-5-outro` (`16.35s – 20.00s`) — SHA-256 emerald shockwaves + 188/32 unit / 8/8 device / 0 lint errors / 4.55 MB APK verification badges + Astron lockup.
 
 ## Audio
 - Audio role: Steady cinematic music bed with low-HF-risk UI & impact SFX.

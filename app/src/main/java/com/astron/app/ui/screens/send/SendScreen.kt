@@ -617,10 +617,19 @@ fun SendScreen(
                             modifier = Modifier.fillMaxSize(),
                             onQrScanned = { qrText ->
                                 val peer = PairingUtils.parsePairingQr(qrText)
-                                if (peer != null) {
+                                if (peer != null && showDirectQrScanner) {
                                     showDirectQrScanner = false
-                                    viewModel.sendToPeer(peer) {
-                                        onTransferStarted()
+                                    if (selectedItems.isEmpty()) {
+                                        viewModel.handleNfcPeer(peer)
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Paired with ${peer.name} — choose files to send",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
+                                        viewModel.sendToPeer(peer) {
+                                            onTransferStarted()
+                                        }
                                     }
                                 }
                             }

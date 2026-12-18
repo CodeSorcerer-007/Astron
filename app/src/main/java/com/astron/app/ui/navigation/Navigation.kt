@@ -3,6 +3,7 @@ package com.astron.app.ui.navigation
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -140,20 +141,25 @@ fun MainNavigation(
         }
     }
 
-    if (showIntroSplash) {
-        com.astron.app.ui.components.CosmicIntroSplash(
-            onSplashFinished = { showIntroSplash = false }
-        )
-    } else {
-        AnimatedContent(
-            targetState = currentScreen,
-            transitionSpec = {
-                (fadeIn(animationSpec = tween(280)) + scaleIn(initialScale = 0.96f, animationSpec = tween(280)))
-                    .togetherWith(fadeOut(animationSpec = tween(200)))
-            },
-            label = "navigation"
-        ) { screen ->
-        when (screen) {
+    Crossfade(
+        targetState = showIntroSplash,
+        animationSpec = tween(durationMillis = 280),
+        label = "splashCrossfade"
+    ) { showingSplash ->
+        if (showingSplash) {
+            com.astron.app.ui.components.CosmicIntroSplash(
+                onSplashFinished = { showIntroSplash = false }
+            )
+        } else {
+            AnimatedContent(
+                targetState = currentScreen,
+                transitionSpec = {
+                    (fadeIn(animationSpec = tween(280)) + scaleIn(initialScale = 0.96f, animationSpec = tween(280)))
+                        .togetherWith(fadeOut(animationSpec = tween(200)))
+                },
+                label = "navigation"
+            ) { screen ->
+                when (screen) {
             Screen.HOME -> HomeScreen(
                 onNavigateToSend = { items ->
                     pendingSendItems = items
@@ -164,7 +170,10 @@ fun MainNavigation(
                     pendingSendItems = emptyList()
                     navigateTo(Screen.WEBDROP)
                 },
-                onNavigateToLightDrop = { navigateTo(Screen.LIGHTDROP) },
+                onNavigateToLightDrop = {
+                    pendingSendItems = emptyList()
+                    navigateTo(Screen.LIGHTDROP)
+                },
                 onNavigateToHistory = { navigateTo(Screen.HISTORY) },
                 onNavigateToSettings = { navigateTo(Screen.SETTINGS) },
                 onNavigateToFileBrowser = { navigateTo(Screen.FILE_BROWSER) },
@@ -211,12 +220,19 @@ fun MainNavigation(
                 onNavigateBack = { navigateBack() },
                 onConfirmSelection = { selected ->
                     pendingSendItems = selected
-                    navigateTo(Screen.SEND)
+                    if (backStack.contains(Screen.SEND)) {
+                        while (backStack.lastOrNull() != Screen.SEND && backStack.size > 1) {
+                            backStack.removeAt(backStack.lastIndex)
+                        }
+                    } else {
+                        navigateTo(Screen.SEND)
+                    }
                 }
             )
         }
+        }
+        }
     }
-}
 }
 
 private val navTransferJson = Json { ignoreUnknownKeys = true }

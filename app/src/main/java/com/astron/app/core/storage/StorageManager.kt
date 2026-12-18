@@ -2,6 +2,7 @@ package com.astron.app.core.storage
 
 import android.content.ContentResolver
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -283,6 +284,12 @@ class StorageManager(private val context: Context) {
     fun commitStagingFile(stagingFile: File, finalTarget: File): File {
         finalTarget.parentFile?.mkdirs()
         if (!stagingFile.exists()) return finalTarget
+        val committed = promoteStagingFile(stagingFile, finalTarget)
+        scanCommittedFile(committed)
+        return committed
+    }
+
+    private fun promoteStagingFile(stagingFile: File, finalTarget: File): File {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 java.nio.file.Files.move(
@@ -309,6 +316,21 @@ class StorageManager(private val context: Context) {
         stagingFile.copyTo(finalTarget, overwrite = true)
         stagingFile.delete()
         return finalTarget
+    }
+
+    private fun scanCommittedFile(file: File) {
+        try {
+            if (file.exists() && file.isFile) {
+                MediaScannerConnection.scanFile(
+                    context.applicationContext ?: context,
+                    arrayOf(file.absolutePath),
+                    null,
+                    null
+                )
+            }
+        } catch (_: Throwable) {
+            // Safe no-op in Robolectric/JVM environments without MediaScanner
+        }
     }
 
     /**

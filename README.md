@@ -10,10 +10,10 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Compose](https://img.shields.io/badge/Jetpack_Compose-Material_3-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![Tests](https://img.shields.io/badge/Tests-188_JVM_Passing_(100%25)-success?style=flat-square&logo=checkmarx&logoColor=white)](docs/TEST_REPORT.md)
-[![Verification](https://img.shields.io/badge/Verification-JVM_%26_Device_Verified-brightgreen?style=flat-square&logo=security&logoColor=white)](docs/TEST_REPORT.md)
+[![Verification](https://img.shields.io/badge/Pixel_3a_XL-8%2F8_UI_%26_Hardware_Passing-brightgreen?style=flat-square&logo=security&logoColor=white)](docs/TEST_REPORT.md)
 [![Android CI](https://github.com/CodeSorcerer-007/Astron/actions/workflows/android-ci.yml/badge.svg)](https://github.com/CodeSorcerer-007/Astron/actions/workflows/android-ci.yml)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Download Release APK](https://img.shields.io/badge/Download-Release_APK_(4.6_MB)-orange?style=flat-square&logo=googleplay&logoColor=white)](apk/Astron-v1.0.0-release.apk)
+[![Download Release APK](https://img.shields.io/badge/Download-Release_APK_(4.64_MB_signed_%2F_4.55_MB_R8)-orange?style=flat-square&logo=googleplay&logoColor=white)](apk/Astron-v1.0.0-release.apk)
 
 <br/>
 
@@ -21,7 +21,60 @@
   <img src="brag-output/astron-showcase.gif" alt="Astron 20-Second Cinematic Showcase" width="100%" style="border-radius: 12px; box-shadow: 0 8px 30px rgba(37, 99, 235, 0.3);" />
 </a>
 
-<p><em>🎬 <b>20-Second Showcase:</b> Dual Light/Dark Material 3 UI, Split <code>.apks</code> + NFC Type 4 HCE Flow, 12 Honest Transports &amp; CI-Verified Release — <a href="brag-output/brag.mp4">Watch 1080p MP4 with Audio</a> (<a href="brag-output/brag-plan.md">Plan</a>)</em></p>
+<p><em>🎬 <b>20-Second Showcase:</b> Dual Light/Dark Pixel 3a XL UI, Split <code>.apks</code> + NFC Type 4 HCE Flow, 12 Honest Transports &amp; On-Device Verified Release — <a href="brag-output/brag.mp4">Watch 1080p MP4 with Audio</a> (<a href="brag-output/brag-plan.md">Plan</a>)</em></p>
+
+</div>
+
+---
+
+### 📸 Screenshots (Google Pixel 3a XL)
+
+<div align="center">
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="screenshots/home-dark.png" alt="Home Cosmic Obsidian Dark" width="220" /><br/>
+      <b>Home (Cosmic Obsidian Dark)</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="screenshots/home-light.png" alt="Home Swiss Precision Light" width="220" /><br/>
+      <b>Home (Swiss Light Theme)</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="screenshots/send-radar.png" alt="Send Radar and Peer Discovery" width="220" /><br/>
+      <b>Send &amp; Proximity Radar</b>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="screenshots/receive-qr.png" alt="Receive QR and Direct Hotspot" width="220" /><br/>
+      <b>Receive QR &amp; NFC HCE</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="screenshots/file-explorer.png" alt="Built-in File Explorer and APK Extractor" width="220" /><br/>
+      <b>Built-in File Explorer (.apks)</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="screenshots/web-drop.png" alt="Web Drop Browser Micro-Server" width="220" /><br/>
+      <b>Web Drop (Browser Share)</b>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="screenshots/light-drop.png" alt="Light Drop Optical Air-Gap" width="220" /><br/>
+      <b>Light Drop (Optical QR Stream)</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="screenshots/diagnostics.png" alt="Live System Telemetry Sheet" width="220" /><br/>
+      <b>Live System Telemetry</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="screenshots/settings.png" alt="Settings and Relay Configuration" width="220" /><br/>
+      <b>Settings &amp; Controls</b>
+    </td>
+  </tr>
+</table>
 
 </div>
 
@@ -70,7 +123,7 @@ Astron prioritizes local high-bandwidth links and only enables remote relay tran
 - **Sandboxed Storage:** Strict canonical path validation prevents Zip-Slip and directory traversal (`../../`).
 - **Bounded Streaming I/O & Main-Thread Hygiene:** Off-main-thread `Dispatchers.IO` storage/IP loading, streaming cipher buffers, and dynamic `32 KB – 512 KB` chunk buffers without buffering whole files in JVM heap.
 - **Data & Permission Hygiene:** `android:allowBackup="false"` with explicit exclusion rules, interactive Hotspot/Camera/Storage permission recovery UX, split APK (`.apks`) bundle packaging, and unified accessibility semantics (`Role.Switch` / `Role.Checkbox`).
-- **Release Hardening & CI Gate:** `0` Android Lint errors and `0` code/resource/permission warnings (`lintDebug`), pure-Kotlin RFC 4648 `Base64Compat` (`API 24+`), Android 14+ (`API 34+`) `PendingIntent` Quick Settings tiles, R8 code/resource shrinking, and automated GitHub Actions verification (`.github/workflows/android-ci.yml`).
+- **Release Hardening & CI Gate:** `0` Android Lint errors and `0` code/resource/permission warnings (`lintDebug`), `8/8` on-device Pixel 3a XL instrumentation tests (`AstronUiInstrumentationTest` + `AstronComponentAndStorageInstrumentedTest`), pure-Kotlin RFC 4648 `Base64Compat` (`API 24+`), Android 14+ (`API 34+`) `PendingIntent` Quick Settings tiles, R8 code/resource shrinking (`4.55 MB` release binary), and automated GitHub Actions verification (`.github/workflows/android-ci.yml`).
 
 ---
 
@@ -105,7 +158,7 @@ adb shell am instrument -w com.astron.app.test/androidx.test.runner.AndroidJUnit
 
 - 📐 **[Architecture Guide](docs/ARCHITECTURE.md):** Modular design, threading, and MVI state machine.
 - 📡 **[Protocol Specification](docs/PROTOCOL.md):** Binary frame formats, opcodes, and FEC repair math.
-- 🧪 **[Test & Verification Report](docs/TEST_REPORT.md):** 188 JVM unit/integration tests across 32 suites, AndroidTest compilation, and CI/Lint gates.
+- 🧪 **[Test & Verification Report](docs/TEST_REPORT.md):** 188 JVM unit/integration tests across 32 suites, 8/8 Pixel 3a XL instrumentation tests, and CI/Lint gates.
 - 🎬 **[20-Second Showcase & Media](brag-output/brag-plan.md):** Hyperframes 1080p render ([MP4](brag-output/brag.mp4) • [GIF](brag-output/astron-showcase.gif) • [Poster](brag-output/brag.jpg) • [Share Copy](brag-output/share-copy.txt)).
 
 ---

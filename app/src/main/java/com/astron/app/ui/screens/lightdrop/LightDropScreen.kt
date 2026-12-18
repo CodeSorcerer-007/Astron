@@ -356,6 +356,14 @@ fun TransmitOpticalView(
                     contentDescription = "Optical Frame $currentFrameIndex",
                     modifier = Modifier.fillMaxSize()
                 )
+            } else if (!transmitError.isNullOrBlank()) {
+                Text(
+                    text = "Choose a file under 5 MB above to generate optical frames",
+                    color = CrimsonError,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(16.dp)
+                )
             } else {
                 Text(stringResource(R.string.lightdrop_generating_frames), color = TextSecondary, fontSize = 12.sp)
             }

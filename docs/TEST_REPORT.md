@@ -16,7 +16,8 @@ This report documents the verification and test validation results for **Astron 
 - **Skipped**: 0
 
 ### 1.2 On-Device Instrumentation & Compose UI Tests
-- **Previous Baseline Device Run**: Google Pixel 3a XL (Android 12 / API 32, `1080x2160`) — `8` tests passed across `2` suites (`AstronUiInstrumentationTest`, `AstronComponentAndStorageInstrumentedTest`). *Note: after subsequent security, relay, and Compose lifecycle hardening edits, `compileDebugAndroidTestKotlin` compiled cleanly; on-device `am instrument` has not yet been re-run on physical hardware in this verification cycle.*
+- **Latest Verified Device Run**: Physical **Google Pixel 3a XL** (`117AXS00JZG`, Android 12 / API 32, `1080x2160`) — **`8` / `8` tests passed** across `2` suites (`AstronUiInstrumentationTest`, `AstronComponentAndStorageInstrumentedTest`) via `adb shell am instrument -w com.astron.app.test/androidx.test.runner.AndroidJUnitRunner` (`23.113s`, `0` failures, `0` skipped), plus live interactive E2E verification across Home Light/Dark theme switching, Diagnostics telemetry, History, Settings Relay TLS guard, Receive QR + Direct Hotspot toggle, Web Drop HTTP (`Expect: 100-continue` multipart upload, `403` token gate), Light Drop (`128B/256B/512B`, CameraX tab), File Explorer (`Recent`, `Downloads`, `Documents`, `Apps` + `.apks` Preview), and `Send` stack unwinding (`zero` crashes in `logcat`).
+- **Pre-Device Emulator Baseline**: Also verified `8/8` instrumentation pass on `ArcheionPixel` Android 16 (API 36) emulator prior to switching interactive visual/HTTP QA to physical Pixel 3a XL hardware.
 
 ### 1.3 Android Lint & GitHub Actions CI/CD
 - **Android Lint (`.\gradlew.bat lintDebug`)**: **0 Errors**, **0 non-dependency warnings/hints** (`BUILD SUCCESSFUL`; only upstream Gradle dependency version-bump notices remain).
@@ -160,4 +161,4 @@ This report documents the verification and test validation results for **Astron 
 - **Release Signing & Packaging Policy**: Release builds (`assembleRelease`) require signing credentials (`ASTRON_KEYSTORE_*`) and fail fast by default when absent unless `-Pastron.allowUnsignedRelease=true` is explicitly passed for CI/local verification. Both R8-minified release packaging (`assembleRelease -Pastron.allowUnsignedRelease=true`) and `assembleDebug` build cleanly (`app/build/outputs/apk/release/` and `app/build/outputs/apk/debug/`).
 - **Min SDK**: 24 (Android 7.0 Nougat)
 - **Target SDK**: 36 (Android 16 Ready)
-- **Build Status**: `BUILD SUCCESSFUL` across `assembleDebug`, `assembleRelease -Pastron.allowUnsignedRelease=true`, `testDebugUnitTest` (`188` tests / `32` suites), `compileDebugAndroidTestKotlin`, and `lintDebug` (`0` errors, `0` non-dependency warnings).
+- **Build Status**: `BUILD SUCCESSFUL` across `assembleDebug`, `assembleRelease -Pastron.allowUnsignedRelease=true` (`app-release-unsigned.apk` = `4,545,673` bytes / `4.55 MB` R8-minified), `testDebugUnitTest` (`188` tests / `32` suites), `compileDebugAndroidTestKotlin`, `am instrument` (`8/8` on Pixel 3a XL), and `lintDebug` (`0` errors, `0` non-dependency warnings).

@@ -17,3 +17,4 @@ local.properties
 .hyperframes/
 node_modules/
 brag-output/composition/assets/music/audio-data.json
+app/datastore/

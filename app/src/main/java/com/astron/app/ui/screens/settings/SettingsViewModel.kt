@@ -7,12 +7,15 @@ import com.astron.app.core.util.NetworkUtils
 import com.astron.app.data.PreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 @HiltViewModel
@@ -20,68 +23,73 @@ class SettingsViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository
 ) : ViewModel() {
 
+    private val optimisticSeq = AtomicLong(0L)
+
+    private val deviceNamePending = MutableStateFlow<Pair<Long, String>?>(null)
+    private val transferPriorityPending = MutableStateFlow<Pair<Long, TransferPriority>?>(null)
+    private val autoAcceptPending = MutableStateFlow<Pair<Long, Boolean>?>(null)
+    private val hapticsPending = MutableStateFlow<Pair<Long, Boolean>?>(null)
+    private val soundPending = MutableStateFlow<Pair<Long, Boolean>?>(null)
+    private val darkModePending = MutableStateFlow<Pair<Long, Boolean>?>(null)
+    private val relayHostPending = MutableStateFlow<Pair<Long, String>?>(null)
+    private val relayPortPending = MutableStateFlow<Pair<Long, Int>?>(null)
+    private val relayUseTlsPending = MutableStateFlow<Pair<Long, Boolean>?>(null)
+
+    private fun <T> Flow<T>.withOptimisticOverride(
+        pendingFlow: MutableStateFlow<Pair<Long, T>?>,
+        initialValue: T
+    ): StateFlow<T> = combine(this, pendingFlow) { persisted, pending ->
+        pending?.second ?: persisted
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = initialValue
+    )
+
+    private inline fun <T> commitOptimistically(
+        pendingFlow: MutableStateFlow<Pair<Long, T>?>,
+        newValue: T,
+        crossinline persist: suspend () -> Unit
+    ) {
+        val token = optimisticSeq.incrementAndGet()
+        pendingFlow.value = token to newValue
+        viewModelScope.launch {
+            try {
+                persist()
+            } finally {
+                if (pendingFlow.value?.first == token) {
+                    pendingFlow.value = null
+                }
+            }
+        }
+    }
+
     val deviceName: StateFlow<String> = preferencesRepository.deviceNameFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = NetworkUtils.getDefaultDeviceName()
-        )
+        .withOptimisticOverride(deviceNamePending, NetworkUtils.getDefaultDeviceName())
 
     val transferPriority: StateFlow<TransferPriority> = preferencesRepository.transferPriorityFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = TransferPriority.BALANCED
-        )
+        .withOptimisticOverride(transferPriorityPending, TransferPriority.BALANCED)
 
     val autoAcceptTrusted: StateFlow<Boolean> = preferencesRepository.autoAcceptTrustedFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = false
-        )
+        .withOptimisticOverride(autoAcceptPending, false)
 
     val hapticsEnabled: StateFlow<Boolean> = preferencesRepository.hapticsEnabledFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = true
-        )
+        .withOptimisticOverride(hapticsPending, true)
 
     val soundEnabled: StateFlow<Boolean> = preferencesRepository.soundEnabledFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = true
-        )
+        .withOptimisticOverride(soundPending, true)
 
     val darkMode: StateFlow<Boolean> = preferencesRepository.darkModeFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = false
-        )
+        .withOptimisticOverride(darkModePending, false)
 
     val relayHost: StateFlow<String> = preferencesRepository.relayHostFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = ""
-        )
+        .withOptimisticOverride(relayHostPending, "")
 
     val relayPort: StateFlow<Int> = preferencesRepository.relayPortFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = PreferencesRepository.DEFAULT_RELAY_PORT
-        )
+        .withOptimisticOverride(relayPortPending, PreferencesRepository.DEFAULT_RELAY_PORT)
 
     val relayUseTls: StateFlow<Boolean> = preferencesRepository.relayUseTlsFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = true
-        )
+        .withOptimisticOverride(relayUseTlsPending, true)
 
     private val _localIpAddress = MutableStateFlow<String?>(null)
     val localIpAddress: StateFlow<String?> = _localIpAddress.asStateFlow()
@@ -97,44 +105,56 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun updateDeviceName(name: String) {
-        viewModelScope.launch {
+        commitOptimistically(deviceNamePending, name) {
             preferencesRepository.setDeviceName(name)
         }
     }
 
     fun updateTransferPriority(priority: TransferPriority) {
-        viewModelScope.launch {
+        commitOptimistically(transferPriorityPending, priority) {
             preferencesRepository.setTransferPriority(priority)
         }
     }
 
     fun setAutoAcceptTrusted(enabled: Boolean) {
-        viewModelScope.launch {
+        commitOptimistically(autoAcceptPending, enabled) {
             preferencesRepository.setAutoAcceptTrusted(enabled)
         }
     }
 
     fun setHapticsEnabled(enabled: Boolean) {
-        viewModelScope.launch {
+        commitOptimistically(hapticsPending, enabled) {
             preferencesRepository.setHapticsEnabled(enabled)
         }
     }
 
     fun setSoundEnabled(enabled: Boolean) {
-        viewModelScope.launch {
+        commitOptimistically(soundPending, enabled) {
             preferencesRepository.setSoundEnabled(enabled)
         }
     }
 
     fun setDarkMode(enabled: Boolean) {
-        viewModelScope.launch {
+        commitOptimistically(darkModePending, enabled) {
             preferencesRepository.setDarkMode(enabled)
         }
     }
 
     fun updateRelayEndpoint(host: String, port: Int, useTls: Boolean = true) {
+        val hostToken = optimisticSeq.incrementAndGet()
+        val portToken = optimisticSeq.incrementAndGet()
+        val tlsToken = optimisticSeq.incrementAndGet()
+        relayHostPending.value = hostToken to host
+        relayPortPending.value = portToken to port
+        relayUseTlsPending.value = tlsToken to useTls
         viewModelScope.launch {
-            preferencesRepository.setRelayEndpoint(host, port, useTls)
+            try {
+                preferencesRepository.setRelayEndpoint(host, port, useTls)
+            } finally {
+                if (relayHostPending.value?.first == hostToken) relayHostPending.value = null
+                if (relayPortPending.value?.first == portToken) relayPortPending.value = null
+                if (relayUseTlsPending.value?.first == tlsToken) relayUseTlsPending.value = null
+            }
         }
     }
 }

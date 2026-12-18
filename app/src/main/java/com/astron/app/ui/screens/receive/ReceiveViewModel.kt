@@ -47,7 +47,25 @@ class ReceiveViewModel @Inject constructor(
 
     private var approvalDeferred: CompletableDeferred<Boolean>? = null
 
-    private val _qrBitmap = MutableStateFlow<Bitmap?>(null)
+    private val initialIp = runCatching { NetworkUtils.getLocalIpAddress() }.getOrNull()
+
+    val pairingToken: String = CryptoManager.generateSessionToken(12)
+
+    private val _qrBitmap = MutableStateFlow<Bitmap?>(
+        try {
+            QrCodeGenerator.generateQrBitmap(
+                PairingUtils.createPairingQr(
+                    name = NetworkUtils.getDefaultDeviceName(),
+                    ip = initialIp ?: "127.0.0.1",
+                    port = PairingUtils.DEFAULT_PORT,
+                    pairingToken = pairingToken
+                ),
+                size = 320
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    )
     val qrBitmap: StateFlow<Bitmap?> = _qrBitmap.asStateFlow()
 
     private val _isHotspotMode = MutableStateFlow(false)
@@ -61,10 +79,8 @@ class ReceiveViewModel @Inject constructor(
     private val _wifiDirectGroup = MutableStateFlow<WifiDirectState.GroupCreated?>(null)
     val wifiDirectGroup: StateFlow<WifiDirectState.GroupCreated?> = _wifiDirectGroup.asStateFlow()
 
-    private val _localIp = MutableStateFlow<String?>(null)
+    private val _localIp = MutableStateFlow<String?>(initialIp)
     val localIp: StateFlow<String?> = _localIp.asStateFlow()
-
-    val pairingToken: String = CryptoManager.generateSessionToken(12)
 
     private suspend fun resolveCurrentIp(): String? = when {
         _isHotspotMode.value -> hotspotConfig.value?.ipAddress ?: "192.168.43.1"

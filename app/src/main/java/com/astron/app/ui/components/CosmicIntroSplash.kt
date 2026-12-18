@@ -122,18 +122,13 @@ fun CosmicIntroSplash(
     // Exit transition values
     val exitAlpha by animateFloatAsState(
         targetValue = if (isExiting) 0f else 1f,
-        animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
-        finishedListener = {
-            if (isExiting) {
-                onSplashFinished()
-            }
-        },
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
         label = "exitAlpha"
     )
 
     val exitScale by animateFloatAsState(
         targetValue = if (isExiting) 1.08f else 1f,
-        animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
         label = "exitScale"
     )
 
@@ -141,6 +136,7 @@ fun CosmicIntroSplash(
         if (!isExiting) {
             hapticEngine?.click()
             isExiting = true
+            onSplashFinished()
         }
     }
 
@@ -149,22 +145,22 @@ fun CosmicIntroSplash(
         // Phase 1: Logo springs in with celestial flare
         logoScale.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing)
         )
     }
 
     LaunchedEffect(Unit) {
         logoAlpha.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 400, easing = LinearEasing)
+            animationSpec = tween(durationMillis = 320, easing = LinearEasing)
         )
         // Phase 2: Brand and subtitle fade in
         contentAlpha.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 450, easing = LinearEasing)
+            animationSpec = tween(durationMillis = 350, easing = LinearEasing)
         )
-        // Auto dismiss after 650ms for crisp startup without eating initial taps
-        delay(650)
+        // Auto dismiss cleanly over pre-mounted Home content
+        delay(450)
         triggerExit()
     }
 
@@ -173,6 +169,7 @@ fun CosmicIntroSplash(
             .fillMaxSize()
             .background(CanvasLight)
             .clickable(
+                enabled = !isExiting,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { triggerExit() }

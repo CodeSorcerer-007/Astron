@@ -303,19 +303,34 @@ class WebDropServer(
                 }
 
                 val isEncrypted = headers["x-encrypted"]?.lowercase() == "aes-256-gcm"
-                val rawFileName = headers["x-filename"] ?: "upload_${System.currentTimeMillis()}"
-                if (rawFileName.length > 500) {
+                val rawHeaderFileName = headers["x-filename"]
+                if (rawHeaderFileName != null && rawHeaderFileName.length > 500) {
                     send400(outStream, "Filename too long", requestOrigin)
                     return
                 }
-                val fileName = CryptoManager.sanitizeFilename(
-                    try { URLDecoder.decode(rawFileName, "UTF-8") } catch (_: Exception) { rawFileName }
-                )
+                val multipartBoundary = if (!isEncrypted) {
+                    extractMultipartBoundary(headers["content-type"])
+                } else {
+                    null
+                }
 
-                val targetFile = storageManager.createDestinationFile(fileName)
-                targetFile.parentFile?.mkdirs()
+                if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
+                    outStream.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.UTF_8))
+                    outStream.flush()
+                }
 
+                val stagingDir = storageManager.getAstronDownloadDirectory()
+                stagingDir.mkdirs()
+
+                val targetFile: File
                 if (isEncrypted) {
+                    val rawFileName = rawHeaderFileName ?: "upload_${System.currentTimeMillis()}"
+                    val fileName = CryptoManager.sanitizeFilename(
+                        try { URLDecoder.decode(rawFileName, "UTF-8") } catch (_: Exception) { rawFileName }
+                    )
+                    targetFile = storageManager.createDestinationFile(fileName)
+                    targetFile.parentFile?.mkdirs()
+
                     if (contentLength > 50 * 1024 * 1024L) {
                         send413(outStream, "Encrypted upload exceeds browser memory safe limit of 50 MB", requestOrigin)
                         return
@@ -391,7 +406,45 @@ class WebDropServer(
                         tempEncFile.delete()
                         tempDecFile.delete()
                     }
+                } else if (multipartBoundary != null) {
+                    val tempUploadFile = File.createTempFile("wb_mp_", ".astron_tmp", stagingDir)
+                    try {
+                        val mpResult = tempUploadFile.outputStream().use { fos ->
+                            extractMultipartFilePayload(
+                                inStream = inStream,
+                                contentLength = contentLength,
+                                boundary = multipartBoundary,
+                                out = fos
+                            )
+                        }
+                        if (!mpResult.success) {
+                            send400(outStream, mpResult.errorMessage ?: "Invalid multipart upload stream", requestOrigin)
+                            return
+                        }
+                        val resolvedRawName = rawHeaderFileName
+                            ?: mpResult.fileName
+                            ?: "upload_${System.currentTimeMillis()}"
+                        if (resolvedRawName.length > 500) {
+                            send400(outStream, "Filename too long", requestOrigin)
+                            return
+                        }
+                        val fileName = CryptoManager.sanitizeFilename(
+                            try { URLDecoder.decode(resolvedRawName, "UTF-8") } catch (_: Exception) { resolvedRawName }
+                        )
+                        targetFile = storageManager.createDestinationFile(fileName)
+                        targetFile.parentFile?.mkdirs()
+                        storageManager.commitStagingFile(tempUploadFile, targetFile)
+                    } finally {
+                        tempUploadFile.delete()
+                    }
                 } else {
+                    val rawFileName = rawHeaderFileName ?: "upload_${System.currentTimeMillis()}"
+                    val fileName = CryptoManager.sanitizeFilename(
+                        try { URLDecoder.decode(rawFileName, "UTF-8") } catch (_: Exception) { rawFileName }
+                    )
+                    targetFile = storageManager.createDestinationFile(fileName)
+                    targetFile.parentFile?.mkdirs()
+
                     val tempUploadFile = File.createTempFile("wb_plain_", ".astron_tmp", targetFile.parentFile)
                     try {
                         tempUploadFile.outputStream().use { fos ->
@@ -427,6 +480,206 @@ class WebDropServer(
         } finally {
             try { client.close() } catch (_: Exception) {}
         }
+    }
+
+    internal data class MultipartUploadResult(
+        val fileName: String?,
+        val success: Boolean,
+        val errorMessage: String? = null
+    )
+
+    internal fun extractMultipartBoundary(contentType: String?): String? {
+        if (contentType.isNullOrBlank()) return null
+        val lower = contentType.lowercase()
+        if (!lower.startsWith("multipart/form-data")) return null
+        val parts = contentType.split(';')
+        for (part in parts) {
+            val trimmed = part.trim()
+            if (trimmed.lowercase().startsWith("boundary=")) {
+                val raw = trimmed.substringAfter('=').trim().trim('"')
+                if (raw.isNotEmpty() && raw.length <= 200) return raw
+            }
+        }
+        return null
+    }
+
+    private fun extractMultipartFilename(partHeaders: String): String? {
+        for (line in partHeaders.split("\r\n")) {
+            if (!line.lowercase().startsWith("content-disposition:")) continue
+            val quotedMatch = Regex("""filename\s*=\s*"([^"\r\n]*)"""", RegexOption.IGNORE_CASE).find(line)
+            if (quotedMatch != null) {
+                val name = quotedMatch.groupValues[1].trim()
+                if (name.isNotEmpty()) return name
+            }
+            val unquotedMatch = Regex("""filename\s*=\s*([^;\r\n]+)""", RegexOption.IGNORE_CASE).find(line)
+            if (unquotedMatch != null) {
+                val name = unquotedMatch.groupValues[1].trim().trim('"')
+                if (name.isNotEmpty()) return name
+            }
+        }
+        return null
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, length: Int, needle: ByteArray, startAt: Int = 0): Int {
+        if (needle.isEmpty() || length < needle.size || startAt < 0) return -1
+        val limit = length - needle.size
+        val first = needle[0]
+        var i = startAt
+        while (i <= limit) {
+            if (haystack[i] == first) {
+                var matched = true
+                for (j in 1 until needle.size) {
+                    if (haystack[i + j] != needle[j]) {
+                        matched = false
+                        break
+                    }
+                }
+                if (matched) return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun extractMultipartFilePayload(
+        inStream: java.io.InputStream,
+        contentLength: Long,
+        boundary: String,
+        out: OutputStream
+    ): MultipartUploadResult {
+        val boundaryLine = "--$boundary".toByteArray(Charsets.US_ASCII)
+        val closingMarker = "\r\n--$boundary".toByteArray(Charsets.US_ASCII)
+        val crlfcrlf = "\r\n\r\n".toByteArray(Charsets.US_ASCII)
+        val window = ByteArray(64 * 1024 + closingMarker.size + 64)
+        var winLen = 0
+        var streamRemaining = contentLength
+
+        fun fillWindow(minNeeded: Int = 1) {
+            while (winLen < minNeeded && streamRemaining > 0 && winLen < window.size) {
+                val toRead = minOf((window.size - winLen).toLong(), streamRemaining).toInt()
+                val n = inStream.read(window, winLen, toRead)
+                if (n <= 0) break
+                winLen += n
+                streamRemaining -= n
+            }
+        }
+
+        fun consumePrefix(count: Int) {
+            if (count <= 0) return
+            if (count >= winLen) {
+                winLen = 0
+            } else {
+                System.arraycopy(window, count, window, 0, winLen - count)
+                winLen -= count
+            }
+        }
+
+        fun drainStreamRemainder() {
+            val sink = ByteArray(16 * 1024)
+            while (streamRemaining > 0) {
+                val toRead = minOf(sink.size.toLong(), streamRemaining).toInt()
+                val n = inStream.read(sink, 0, toRead)
+                if (n <= 0) break
+                streamRemaining -= n
+            }
+        }
+
+        // Align to opening "--<boundary>"
+        fillWindow(boundaryLine.size + 4)
+        val firstBoundaryIdx = indexOfBytes(window, winLen, boundaryLine)
+        if (firstBoundaryIdx < 0) {
+            drainStreamRemainder()
+            return MultipartUploadResult(null, false, "Missing multipart boundary")
+        }
+        consumePrefix(firstBoundaryIdx + boundaryLine.size)
+
+        repeat(20) {
+            fillWindow(4)
+            // Closing "--" indicates end of multipart body with no file part found
+            if (winLen >= 2 && window[0] == '-'.code.toByte() && window[1] == '-'.code.toByte()) {
+                drainStreamRemainder()
+                return MultipartUploadResult(null, false, "No file part in multipart upload")
+            }
+            if (winLen >= 2 && window[0] == '\r'.code.toByte() && window[1] == '\n'.code.toByte()) {
+                consumePrefix(2)
+            }
+
+            // Read headers for this part (up to 16 KB)
+            var headerEnd = -1
+            while (headerEnd < 0) {
+                headerEnd = indexOfBytes(window, winLen, crlfcrlf)
+                if (headerEnd >= 0) break
+                if (winLen >= 16 * 1024 || streamRemaining <= 0) {
+                    drainStreamRemainder()
+                    return MultipartUploadResult(null, false, "Malformed multipart part headers")
+                }
+                val prevLen = winLen
+                fillWindow(minOf(window.size, winLen + 4096))
+                if (winLen == prevLen) break
+            }
+            if (headerEnd < 0) {
+                drainStreamRemainder()
+                return MultipartUploadResult(null, false, "Truncated multipart part headers")
+            }
+
+            val partHeaders = String(window, 0, headerEnd, Charsets.UTF_8)
+            consumePrefix(headerEnd + 4)
+            val partFilename = extractMultipartFilename(partHeaders)
+
+            if (partFilename != null) {
+                while (true) {
+                    val markerIdx = indexOfBytes(window, winLen, closingMarker)
+                    if (markerIdx >= 0) {
+                        if (markerIdx > 0) {
+                            out.write(window, 0, markerIdx)
+                        }
+                        out.flush()
+                        drainStreamRemainder()
+                        return MultipartUploadResult(partFilename, true)
+                    }
+                    if (streamRemaining <= 0) {
+                        drainStreamRemainder()
+                        return MultipartUploadResult(partFilename, false, "Premature end of multipart upload stream")
+                    }
+                    val keepTail = minOf(winLen, closingMarker.size - 1)
+                    val flushCount = winLen - keepTail
+                    if (flushCount > 0) {
+                        out.write(window, 0, flushCount)
+                        consumePrefix(flushCount)
+                    }
+                    val prevLen = winLen
+                    fillWindow(window.size)
+                    if (winLen == prevLen) {
+                        drainStreamRemainder()
+                        return MultipartUploadResult(partFilename, false, "Premature EOF during multipart upload")
+                    }
+                }
+            } else {
+                // Non-file form field: advance cleanly to closingMarker
+                while (true) {
+                    val markerIdx = indexOfBytes(window, winLen, closingMarker)
+                    if (markerIdx >= 0) {
+                        consumePrefix(markerIdx + closingMarker.size)
+                        break
+                    }
+                    if (streamRemaining <= 0) {
+                        drainStreamRemainder()
+                        return MultipartUploadResult(null, false, "Premature end of multipart upload stream")
+                    }
+                    val keepTail = minOf(winLen, closingMarker.size - 1)
+                    val discardCount = winLen - keepTail
+                    if (discardCount > 0) consumePrefix(discardCount)
+                    val prevLen = winLen
+                    fillWindow(window.size)
+                    if (winLen == prevLen) {
+                        drainStreamRemainder()
+                        return MultipartUploadResult(null, false, "Malformed multipart field")
+                    }
+                }
+            }
+        }
+        drainStreamRemainder()
+        return MultipartUploadResult(null, false, "Too many multipart parts")
     }
 
     private fun isAllowedOrigin(origin: String?): Boolean {
@@ -888,7 +1141,7 @@ class WebDropServer(
         val header = "HTTP/1.1 400 Bad Request\r\n" +
                 corsHeaders(origin) +
                 "Content-Type: text/plain; charset=UTF-8\r\n" +
-                "Content-Length: ${body.length}\r\n" +
+                "Content-Length: ${body.toByteArray(Charsets.UTF_8).size}\r\n" +
                 "Connection: close\r\n\r\n"
         out.write((header + body).toByteArray(Charsets.UTF_8))
         out.flush()
@@ -963,7 +1216,7 @@ class WebDropServer(
         val header = "HTTP/1.1 413 Payload Too Large\r\n" +
                 corsHeaders(origin) +
                 "Content-Type: text/plain; charset=UTF-8\r\n" +
-                "Content-Length: ${body.length}\r\n" +
+                "Content-Length: ${body.toByteArray(Charsets.UTF_8).size}\r\n" +
                 "Connection: close\r\n\r\n"
         out.write((header + body).toByteArray(Charsets.UTF_8))
         out.flush()
@@ -973,7 +1226,7 @@ class WebDropServer(
         val body = "404 Not Found"
         val header = "HTTP/1.1 404 Not Found\r\n" +
                 corsHeaders(origin) +
-                "Content-Length: ${body.length}\r\n" +
+                "Content-Length: ${body.toByteArray(Charsets.UTF_8).size}\r\n" +
                 "Connection: close\r\n\r\n"
         out.write((header + body).toByteArray(Charsets.UTF_8))
         out.flush()

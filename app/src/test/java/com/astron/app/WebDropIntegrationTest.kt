@@ -239,6 +239,56 @@ class WebDropIntegrationTest {
                     val statusLine = reader.readLine()
                     assertTrue("Status must be 404 Not Found: $statusLine", statusLine?.contains("404 Not Found") == true)
                 }
+
+                // 8. Test POST /upload with Expect: 100-continue + multipart/form-data + partial boundary bytes inside payload
+                val boundary = "----AstronBoundary7d9e1"
+                val binaryPayload = byteArrayOf(0x01, 0x0D, 0x0A, 0x2D, 0x2D) +
+                    "hello\r\n--not-the-boundary\r\nworld".toByteArray(Charsets.UTF_8) +
+                    byteArrayOf(0x00, 0x7F, 0x42)
+                val partPreamble = (
+                    "--$boundary\r\n" +
+                        "Content-Disposition: form-data; name=\"meta\"\r\n\r\n" +
+                        "ignored-field\r\n" +
+                        "--$boundary\r\n" +
+                        "Content-Disposition: form-data; name=\"file\"; filename=\"../../safe_mp_probe.bin\"\r\n" +
+                        "Content-Type: application/octet-stream\r\n\r\n"
+                    ).toByteArray(Charsets.UTF_8)
+                val partEpilogue = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+                val mpBody = partPreamble + binaryPayload + partEpilogue
+
+                Socket("127.0.0.1", testPort).use { socket ->
+                    socket.soTimeout = 5000
+                    val rawOut = socket.getOutputStream()
+                    val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                    val headers = "POST /upload?token=$token HTTP/1.1\r\n" +
+                        "Host: 127.0.0.1:$testPort\r\n" +
+                        "Content-Type: multipart/form-data; boundary=$boundary\r\n" +
+                        "Expect: 100-continue\r\n" +
+                        "Content-Length: ${mpBody.size}\r\n\r\n"
+                    rawOut.write(headers.toByteArray(Charsets.UTF_8))
+                    rawOut.flush()
+
+                    val continueLine = reader.readLine()
+                    assertEquals("HTTP/1.1 100 Continue", continueLine)
+                    val blankAfterContinue = reader.readLine()
+                    assertEquals("", blankAfterContinue)
+
+                    rawOut.write(mpBody)
+                    rawOut.flush()
+
+                    val statusLine = reader.readLine()
+                    assertTrue("Multipart upload must return 200 OK: $statusLine", statusLine?.contains("200 OK") == true)
+                    val respText = reader.readText()
+                    assertTrue("Response must acknowledge sanitized filename: $respText", respText.contains("____safe_mp_probe.bin"))
+                }
+
+                val savedFile = storageManager.getAstronDownloadDirectory().resolve("____safe_mp_probe.bin")
+                assertTrue("Multipart file must be saved with sanitized name", savedFile.exists())
+                org.junit.Assert.assertArrayEquals(
+                    "Extracted multipart binary payload must match exact original bytes",
+                    binaryPayload,
+                    savedFile.readBytes()
+                )
             }
         } finally {
             server.stopServer()

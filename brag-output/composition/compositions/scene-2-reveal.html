@@ -12,10 +12,10 @@
     .s2-wrap {
       width: 1580px;
       display: grid;
-      grid-template-columns: 440px 560px 440px;
+      grid-template-columns: 360px 620px 360px;
       align-items: center;
       justify-content: center;
-      gap: 44px;
+      gap: 64px;
     }
     .s2-center {
       display: flex;
@@ -80,129 +80,60 @@
       color: #F8FAFC;
       opacity: 0;
     }
-    .phone-card {
-      border-radius: 28px;
-      padding: 24px;
+    .device-frame {
+      border-radius: 34px;
+      padding: 14px 14px 18px;
       display: flex;
       flex-direction: column;
+      align-items: center;
       gap: 14px;
       opacity: 0;
     }
-    .phone-card.light {
-      background: #F8FAFC;
-      border: 2px solid #CBD5E1;
-      color: #0F172A;
+    .device-frame.light {
+      background: #E2E8F0;
+      border: 2.5px solid #94A3B8;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.45);
     }
-    .phone-card.dark {
+    .device-frame.dark {
       background: #0D1424;
-      border: 2px solid #1E2D4A;
-      color: #F8FAFC;
+      border: 2.5px solid #1E2D4A;
+      box-shadow: 0 24px 60px rgba(37, 99, 235, 0.28);
     }
-    .phone-pill {
-      align-self: flex-start;
-      padding: 8px 16px;
-      border-radius: 999px;
-      font-size: 28px;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      gap: 10px;
+    .device-screen {
+      width: 310px;
+      height: 620px;
+      border-radius: 22px;
+      overflow: hidden;
+      background: #060913;
+      border: 1px solid rgba(148, 163, 184, 0.25);
     }
-    .phone-card.light .phone-pill {
-      background: #FFFFFF;
-      border: 1px solid #CBD5E1;
-      color: #0F172A;
-    }
-    .phone-card.dark .phone-pill {
-      background: #141F36;
-      border: 1px solid #1E2D4A;
-      color: #F8FAFC;
-    }
-    .dot-online {
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      background: #10B981;
-    }
-    .action-cta {
-      border-radius: 18px;
-      padding: 18px 20px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .action-cta.primary {
-      background: #1D4ED8;
-      color: #FFFFFF;
-    }
-    .phone-card.light .action-cta.secondary {
-      background: #FFFFFF;
-      border: 1.5px solid #CBD5E1;
-      color: #0F172A;
-    }
-    .phone-card.dark .action-cta.secondary {
-      background: #141F36;
-      border: 1.5px solid #1E2D4A;
-      color: #F8FAFC;
-    }
-    .cta-title {
-      font-size: 28px;
-      font-weight: 900;
-      letter-spacing: 0.01em;
-    }
-    .quick-row {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
-    }
-    .quick-tile {
-      border-radius: 14px;
-      padding: 14px 10px;
-      text-align: center;
-      font-size: 28px;
-      font-weight: 700;
-    }
-    .phone-card.light .quick-tile {
-      background: #FFFFFF;
-      border: 1px solid #CBD5E1;
-      color: #0F172A;
-    }
-    .phone-card.dark .quick-tile {
-      background: #141F36;
-      border: 1px solid #1E2D4A;
-      color: #F8FAFC;
+    .device-screen img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top center;
+      display: block;
     }
     .theme-badge {
       font-family: "JetBrains Mono", monospace;
       font-size: 28px;
       font-weight: 700;
       text-align: center;
-      padding-top: 4px;
     }
-    .phone-card.light .theme-badge {
-      color: #1D4ED8;
+    .device-frame.light .theme-badge {
+      color: #0F172A;
     }
-    .phone-card.dark .theme-badge {
+    .device-frame.dark .theme-badge {
       color: #60A5FA;
     }
   </style>
 
   <div id="root" data-composition-id="scene-2-reveal" data-width="1920" data-height="1080">
     <div id="s2-wrap" class="s2-wrap">
-      <!-- Left: Swiss Light Theme Card -->
-      <div id="s2-card-light" class="phone-card light">
-        <div class="phone-pill"><span class="dot-online"></span> Pixel • Online</div>
-        <div class="action-cta primary">
-          <div class="cta-title">SEND FILES</div>
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-        </div>
-        <div class="action-cta secondary">
-          <div class="cta-title">RECEIVE QR</div>
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>
-        </div>
-        <div class="quick-row">
-          <div class="quick-tile">Apps</div>
-          <div class="quick-tile">Web Drop</div>
+      <!-- Left: Real Pixel 3a XL Swiss Light Screenshot -->
+      <div id="s2-card-light" class="device-frame light">
+        <div class="device-screen">
+          <img src="assets/screenshots/home-light.png" alt="Astron Light Theme Home UI" />
         </div>
         <div class="theme-badge">LIGHT THEME</div>
       </div>
@@ -220,20 +151,10 @@
         <div id="s2-stack" class="s2-stack">Kotlin • Compose • Room</div>
       </div>
 
-      <!-- Right: Cosmic Obsidian Dark Theme Card -->
-      <div id="s2-card-dark" class="phone-card dark">
-        <div class="phone-pill"><span class="dot-online"></span> WCAG AA • 0 NAF</div>
-        <div class="action-cta primary">
-          <div class="cta-title">SEND .APKS</div>
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-        </div>
-        <div class="action-cta secondary">
-          <div class="cta-title">NFC TYPE 4</div>
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>
-        </div>
-        <div class="quick-row">
-          <div class="quick-tile">Hotspot</div>
-          <div class="quick-tile">Light Drop</div>
+      <!-- Right: Real Pixel 3a XL Cosmic Obsidian Dark Screenshot -->
+      <div id="s2-card-dark" class="device-frame dark">
+        <div class="device-screen">
+          <img src="assets/screenshots/home-dark.png" alt="Astron Dark Theme Home UI" />
         </div>
         <div class="theme-badge">DARK OBSIDIAN</div>
       </div>

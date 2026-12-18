@@ -90,6 +90,10 @@ class FileBrowserManager @Inject constructor(
     companion object {
         private const val TAG = "FileBrowserManager"
         private const val LARGE_FILE_THRESHOLD_BYTES = 100 * 1024 * 1024L // 100 MB
+        private val DOC_EXTENSIONS = setOf(
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+            "txt", "csv", "md", "json", "xml", "zip", "vcf", "log"
+        )
     }
 
     /**
@@ -192,12 +196,33 @@ class FileBrowserManager @Inject constructor(
             MediaStore.Files.FileColumns.DATE_MODIFIED
         )
 
-        return queryMediaStore(
+        val items = mutableListOf<BrowserFileItem>()
+        val seenKeys = HashSet<String>()
+        queryMediaStore(
             contentUri = MediaStore.Files.getContentUri("external"),
             projection = projection,
             selection = selection,
             category = FileCategory.DOCS
+        ).forEach { mediaItem ->
+            if (seenKeys.add("${mediaItem.name}:${mediaItem.size}")) {
+                items.add(mediaItem)
+            }
+        }
+
+        // Also scan Astron-owned download directory & readable Download/Documents folders for non-indexed docs
+        val candidateRoots = listOfNotNull(
+            runCatching { StorageManager(context).getAstronDownloadDirectory() }.getOrNull(),
+            runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) }.getOrNull(),
+            runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS) }.getOrNull()
         )
+        collectLocalFiles(
+            roots = candidateRoots,
+            category = FileCategory.DOCS,
+            seenKeys = seenKeys,
+            destination = items,
+            predicate = { file -> file.extension.lowercase() in DOC_EXTENSIONS }
+        )
+        return items
     }
 
     private fun queryDownloads(): List<BrowserFileItem> {
@@ -223,25 +248,60 @@ class FileBrowserManager @Inject constructor(
             }
         }
 
-        val downloadFolder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        if (downloadFolder.exists() && downloadFolder.isDirectory) {
-            downloadFolder.listFiles()?.forEach { file ->
-                if (file.isFile && seenKeys.add("${file.name}:${file.length()}")) {
-                    items.add(
+        val candidateRoots = listOfNotNull(
+            runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) }.getOrNull(),
+            runCatching { StorageManager(context).getAstronDownloadDirectory() }.getOrNull()
+        )
+        collectLocalFiles(
+            roots = candidateRoots,
+            category = FileCategory.DOWNLOADS,
+            seenKeys = seenKeys,
+            destination = items
+        )
+        return items
+    }
+
+    private fun collectLocalFiles(
+        roots: List<File>,
+        category: FileCategory,
+        seenKeys: MutableSet<String>,
+        destination: MutableList<BrowserFileItem>,
+        maxDepth: Int = 2,
+        predicate: (File) -> Boolean = { true }
+    ) {
+        val visitedDirs = HashSet<String>()
+        fun scanDir(dir: File, depth: Int) {
+            if (depth > maxDepth || !dir.exists() || !dir.isDirectory) return
+            val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            if (!visitedDirs.add(canonical)) return
+            val children = try { dir.listFiles() } catch (_: SecurityException) { null } ?: return
+            for (child in children) {
+                if (child.name.startsWith(".")) continue
+                if (child.isDirectory) {
+                    scanDir(child, depth + 1)
+                } else if (
+                    child.isFile &&
+                    !child.name.endsWith(".astron_tmp") &&
+                    !child.name.endsWith(".partial") &&
+                    child.length() > 0L &&
+                    predicate(child) &&
+                    seenKeys.add("${child.name}:${child.length()}")
+                ) {
+                    destination.add(
                         BrowserFileItem(
-                            id = file.absolutePath,
-                            name = file.name,
-                            size = file.length(),
-                            mimeType = getMimeType(file.extension),
-                            uri = Uri.fromFile(file),
-                            dateModified = file.lastModified(),
-                            category = FileCategory.DOWNLOADS
+                            id = child.absolutePath,
+                            name = child.name,
+                            size = child.length(),
+                            mimeType = getMimeType(child.extension),
+                            uri = Uri.fromFile(child),
+                            dateModified = child.lastModified(),
+                            category = category
                         )
                     )
                 }
             }
         }
-        return items
+        roots.forEach { scanDir(it, 0) }
     }
 
     private fun queryLargeFiles(): List<BrowserFileItem> {

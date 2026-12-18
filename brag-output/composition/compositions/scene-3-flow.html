@@ -63,6 +63,21 @@
       font-weight: 900;
       color: #F8FAFC;
     }
+    .shot-window {
+      width: 100%;
+      height: 220px;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1.5px solid #1E2D4A;
+      background: #060913;
+    }
+    .shot-window img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top center;
+      display: block;
+    }
     .apk-row {
       padding: 16px;
       border-radius: 14px;
@@ -198,22 +213,28 @@
         <div id="s3-panel-1" class="flow-panel">
           <div class="panel-step">01 • EXPLORER</div>
           <div class="panel-heading">Split APK (.apks)</div>
+          <div class="shot-window">
+            <img src="assets/screenshots/file-explorer.png" alt="Astron Built-in File Explorer on Pixel 3a XL" style="object-position: 50% 42%;" />
+          </div>
           <div id="s3-apk-selected" class="apk-row">
             <div>
-              <div class="apk-name">SoundAmplifier</div>
-              <div class="apk-meta">29.4 MB • .apks</div>
+              <div class="apk-name">Brave.apks + APK</div>
+              <div class="apk-meta">47 apps • Preview UI</div>
             </div>
             <div id="s3-apk-check" class="check-circle">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
             </div>
           </div>
-          <div class="tele-item">59 apps indexed cleanly</div>
+          <div class="tele-item"><span class="tele-accent">47 APKs</span> Indexed Cleanly</div>
         </div>
 
         <!-- Step 2: Receive HCE & HAL Hotspot -->
         <div id="s3-panel-2" class="flow-panel">
           <div class="panel-step">02 • PAIR &amp; LINK</div>
           <div class="panel-heading">NFC Type 4 HCE</div>
+          <div class="shot-window">
+            <img src="assets/screenshots/receive-qr.png" alt="Astron Receive QR & Hotspot Pairing" style="object-position: 50% 48%;" />
+          </div>
           <div class="hce-box">
             <div class="hce-row">
               <div>
@@ -274,12 +295,12 @@
     tl.fromTo("#s3-panel-3", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.35, ease: "expo.out" }, 0.5);
 
     // Beat 1: Click split APK row at 0.5s (7.45s global)
-    tl.fromTo("#s3-cursor", { opacity: 0, x: 240, y: 310 }, { opacity: 1, x: 395, y: 240, duration: 0.32, ease: "power3.out" }, 0.25);
+    tl.fromTo("#s3-cursor", { opacity: 0, x: 240, y: 520 }, { opacity: 1, x: 405, y: 465, duration: 0.32, ease: "power3.out" }, 0.25);
     tl.fromTo("#s3-apk-check", { opacity: 0, scale: 0.5 }, { opacity: 1, scale: 1, duration: 0.2, ease: "back.out(1.7)" }, 0.62);
     tl.fromTo("#s3-apk-selected", { borderColor: "#1E2D4A" }, { borderColor: "#60A5FA", duration: 0.2 }, 0.62);
 
     // Beat 2: Cursor slides to NFC/Hotspot toggle at ~1.75s (8.70s global -> 8.74s cue)
-    tl.to("#s3-cursor", { x: 920, y: 235, duration: 0.45, ease: "power2.inOut" }, 1.25);
+    tl.to("#s3-cursor", { x: 920, y: 455, duration: 0.45, ease: "power2.inOut" }, 1.25);
     tl.fromTo("#s3-switch", { backgroundColor: "#334155" }, { backgroundColor: "#1D4ED8", duration: 0.22 }, 1.75);
     tl.fromTo("#s3-switch-thumb", { x: 0 }, { x: 26, duration: 0.22, ease: "power3.out" }, 1.75);
     tl.fromTo("#s3-hotspot-badge", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.28, ease: "power3.out" }, 1.9);

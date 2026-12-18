@@ -10,12 +10,12 @@ Every phone transfer tool promises magic until you leave the router behind, inst
 Alert cards slam into a Cosmic Obsidian void (`#060913`): *"Upload failed • Cloud quota exceeded"* and *"Peer unreachable behind strict NAT"*. Giant crisp headline lands: **"YOUR FILES SHOULDN'T NEED A CLOUD."**
 
 ## Key moments (the middle)
-- Dual **Swiss Light (`#F8FAFC`)** & **Cosmic Obsidian Dark (`#060913`)** Home cards orbit around Astron's glowing circular brand medallion (`Logo.png`).
-- **Working-App Flow**: Selecting a Split APK Bundle (`Perplexity-2.107.0.apks`) in Built-in File Explorer (no `QUERY_ALL_PACKAGES`) → enabling **NFC Type 4 HCE** + HAL-safe Direct Hotspot → watching **Holographic Orbital Transfer** stream across up to 3 parallel TCP sockets (`32–512 KB` RTT-adaptive chunks) with AES-256-GCM + Room WAL byte-offset checkpoints (`OP_FILE_RESUME`).
+- Dual **Swiss Light (`#F8FAFC`)** & **Cosmic Obsidian Dark (`#060913`)** Pixel 3a XL Home screenshots (`home-light.png`, `home-dark.png`) orbit around Astron's glowing circular brand medallion (`Logo.png`).
+- **Working-App Flow**: Real Pixel 3a XL screenshots of Built-in File Explorer (`file-explorer.png` showing 47 apps + `.apks` split bundles) → **NFC Type 4 HCE** + HAL-safe Direct Hotspot (`receive-qr.png`) → **Holographic Orbital Transfer** sweeping `0% -> 100%` across up to 3 parallel TCP sockets (`32–512 KB` RTT-adaptive chunks) with AES-256-GCM + Room WAL byte-offset checkpoints (`OP_FILE_RESUME`).
 - **12-Transport Matrix**: Honest 2×3 staggered grid pairing **Multi-Stream LAN**, **SoftAP + Wi-Fi Direct**, **Multicast + XOR FEC**, **Web Drop HTTP Micro-Server**, **Light Drop Optical QR**, and **Self-Hosted Relay + Wi-Fi Aware IPv6 + USB OTG**.
 
 ## Outro / punchline
-Emerald SHA-256 shield verification seal (`#34D399`) locks beside verified release engineering facts: **165 JVM Unit Tests (28 Suites)**, **8/8 Pixel 3a XL Instrumentation Tests**, **0 Lint Errors • GitHub CI Green**, **`4.7 MB` R8 Release APK** — ending with the circular Astron medallion and `github.com/CodeSorcerer-007/Astron`.
+Emerald SHA-256 shield verification seal (`#34D399`) locks beside verified release engineering facts: **188 JVM Unit Tests (32 Suites)**, **8/8 Pixel 3a XL Instrumentation Tests**, **0 Lint Errors • GitHub CI Green**, **`4.55 MB` R8 Minified APK** — ending with the circular Astron medallion and `github.com/CodeSorcerer-007/Astron`.
 
 ## User flow worth showing
 Built-in File Explorer selects split `.apks` bundle → Receiver exposes Pairing QR + NFC Type 4 HCE (`D2760000850101`) + HAL-safe Direct Hotspot → Live Transfer gauge fills `0% -> 100%` over parallel AES-256-GCM TCP streams with Room WAL byte-offset checkpointing and SHA-256 verification.
@@ -41,7 +41,7 @@ Built-in File Explorer selects split `.apks` bundle → Receiver exposes Pairing
 - **Strongest visual element:** Circular `Logo.png` orbital medallion + light/dark dual Home cards + Holographic Orbital Speedometer + vector iconography (replacing legacy bitmap emojis).
 
 ## Share copy (draft)
-Astron v1.0.0 ships local-first, AES-256-GCM encrypted Android file transfers across 12 honest transports—with split `.apks` bundling, NFC Type 4 HCE pairing, `165` unit + `8` Pixel 3a XL instrumentation tests, and a `4.7 MB` R8-minified release APK.
+Astron v1.0.0 ships local-first, AES-256-GCM encrypted Android file transfers across 12 honest transports—with split `.apks` bundling, NFC Type 4 HCE pairing, `188` unit + `8` Pixel 3a XL instrumentation tests, and a `4.55 MB` R8-minified APK.
 
 ## Audio direction
 - **Role:** Steady cinematic electronic bed with restrained motion-matched UI & impact accents.
@@ -83,7 +83,7 @@ Heading **"12 TRANSPORTS. ZERO FAKE STUBS."** anchors top while 6 crisp glass ca
 - Transition mood: Crisp hard/swell reveal (`16.38s`) → Scene 5.
 
 ### Scene 5 — Verified Release & Outro (`16.38s – 20.00s`) — 3.62s
-Emerald shockwave rings expand from verified shield (`SHA-256 VERIFIED • ALLOW_BACKUP=FALSE • ZERO NAF`) beside 4 factual badge cards (**165 JVM Tests (28 Suites)**, **8/8 Pixel 3a XL Instrumentation**, **0 Lint Errors • GitHub CI Green**, **4.7 MB R8 Release APK**), resolving into circular **Astron** medallion + `github.com/CodeSorcerer-007/Astron` holding cleanly to `20.00s`.
+Emerald shockwave rings expand from verified shield (`SHA-256 VERIFIED • ALLOW_BACKUP=FALSE • ZERO NAF`) beside 4 factual badge cards (**188 JVM Tests (32 Suites)**, **8/8 Pixel 3a XL Instrumentation**, **0 Lint Errors • GitHub CI Green**, **4.55 MB R8 Minified APK**), resolving into circular **Astron** medallion + `github.com/CodeSorcerer-007/Astron` holding cleanly to `20.00s`.
 - Sequential/interaction: Verified seal slams (`16.40s`), 4 verification pills lock (`16.93s` strongCue), final lockup settles (`17.47s` strongCue through `20.00s`).
 - Audio intent: Deep resonant bell victory + clean music fadeout (`18.6s–20.0s`).
 - Audio-coupled idea: `impact/impactBell_heavy_000.ogg` (`16.40s`), `impact/impactBell_heavy_003.ogg` (`17.47s`).

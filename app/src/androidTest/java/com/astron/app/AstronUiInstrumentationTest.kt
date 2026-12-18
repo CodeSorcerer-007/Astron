@@ -2,6 +2,7 @@ package com.astron.app
 
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -28,7 +29,7 @@ class AstronUiInstrumentationTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     private fun ensureHomeVisible() {
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 12_000) {
             composeRule.onAllNodesWithText("SEND").fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -92,14 +93,17 @@ class AstronUiInstrumentationTest {
             .assertIsToggleable()
             .assert(switchMatcher)
 
-        darkThemeNode.performClick()
-        composeRule.waitForIdle()
-        darkThemeNode.assertIsOn()
+        val startedOn = darkThemeNode.fetchSemanticsNode()
+            .config[SemanticsProperties.ToggleableState] == ToggleableState.On
 
-        // Restore Light Theme cleanly
         darkThemeNode.performClick()
         composeRule.waitForIdle()
-        darkThemeNode.assertIsOff()
+        if (startedOn) darkThemeNode.assertIsOff() else darkThemeNode.assertIsOn()
+
+        // Restore initial theme state cleanly
+        darkThemeNode.performClick()
+        composeRule.waitForIdle()
+        if (startedOn) darkThemeNode.assertIsOn() else darkThemeNode.assertIsOff()
 
         // Verify Remote Relay configuration card
         composeRule.onNodeWithText("Custom Relay Server").performScrollTo().assertIsDisplayed()

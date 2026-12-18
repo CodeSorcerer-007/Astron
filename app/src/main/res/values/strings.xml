@@ -114,7 +114,7 @@
     <string name="webdrop_subtitle">Share with any PC, Mac, iPhone, or Linux browser on your local Wi-Fi without installing an app</string>
     <string name="webdrop_scan_camera">Scan with Camera</string>
     <string name="webdrop_open_url_hint">Or open the URL below in any browser on the same Wi-Fi network</string>
-    <string name="webdrop_access_token_prefix">Access Token: </string>
+    <string name="webdrop_access_token_prefix">"Access Token: "</string>
     <string name="lightdrop_title">Light Drop (Zero-Radio)</string>
     <string name="lightdrop_tab_transmit">Transmit (Screen)</string>
     <string name="lightdrop_tab_receive">Receive (Camera)</string>

@@ -111,10 +111,11 @@ fun CameraQrScanner(
             .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
-        // CameraX Live Preview View
+        // CameraX Live Preview View (COMPATIBLE uses TextureView for clean Compose clipping & emulator rendering)
         AndroidView(
             factory = { ctx ->
                 val previewView = PreviewView(ctx).apply {
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                     scaleType = PreviewView.ScaleType.FILL_CENTER
                 }
 
@@ -133,21 +134,22 @@ fun CameraQrScanner(
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .build()
 
+                            var lastDecodedText: String? = null
+                            var lastDecodedAtMs = 0L
+
                             imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
                                 try {
-                                    val buffer = imageProxy.planes[0].buffer
-                                    val bytes = ByteArray(buffer.remaining())
-                                    buffer.get(bytes)
-
+                                    val plane = imageProxy.planes[0]
                                     val width = imageProxy.width
                                     val height = imageProxy.height
+                                    val tightY = extractTightLuminance(plane.buffer, width, height, plane.rowStride)
                                     val rotation = imageProxy.imageInfo.rotationDegrees
 
-                                    // Rotate byte array if needed for portrait orientation
-                                    val (rotatedBytes, rotWidth, rotHeight) = if (rotation == 90) {
-                                        Triple(rotateYuv90(bytes, width, height), height, width)
-                                    } else {
-                                        Triple(bytes, width, height)
+                                    val (rotatedBytes, rotWidth, rotHeight) = when (rotation) {
+                                        90 -> Triple(rotateYuv90(tightY, width, height), height, width)
+                                        180 -> Triple(rotateYuv180(tightY, width, height), width, height)
+                                        270 -> Triple(rotateYuv270(tightY, width, height), height, width)
+                                        else -> Triple(tightY, width, height)
                                     }
 
                                     val source = PlanarYUVLuminanceSource(
@@ -164,9 +166,15 @@ fun CameraQrScanner(
 
                                     try {
                                         val result = reader.decodeWithState(binaryBitmap)
-                                        if (result != null && result.text.isNotBlank()) {
-                                            ContextCompat.getMainExecutor(ctx).execute {
-                                                onQrScanned(result.text)
+                                        val scannedText = result?.text
+                                        if (!scannedText.isNullOrBlank()) {
+                                            val now = System.currentTimeMillis()
+                                            if (scannedText != lastDecodedText || now - lastDecodedAtMs > 1200L) {
+                                                lastDecodedText = scannedText
+                                                lastDecodedAtMs = now
+                                                ContextCompat.getMainExecutor(ctx).execute {
+                                                    onQrScanned(scannedText)
+                                                }
                                             }
                                         }
                                     } catch (_: Exception) {
@@ -259,6 +267,32 @@ fun CameraQrScanner(
 }
 
 /**
+ * Copies tightly-packed width * height luminance bytes from a possibly row-padded Y plane buffer.
+ */
+private fun extractTightLuminance(
+    buffer: java.nio.ByteBuffer,
+    width: Int,
+    height: Int,
+    rowStride: Int
+): ByteArray {
+    val tight = ByteArray(width * height)
+    if (rowStride <= width) {
+        val len = minOf(buffer.remaining(), tight.size)
+        buffer.get(tight, 0, len)
+        return tight
+    }
+    val rowBuf = ByteArray(rowStride)
+    for (row in 0 until height) {
+        val remaining = buffer.remaining()
+        if (remaining <= 0) break
+        val toRead = if (row == height - 1) minOf(width, remaining) else minOf(rowStride, remaining)
+        buffer.get(rowBuf, 0, toRead)
+        System.arraycopy(rowBuf, 0, tight, row * width, minOf(width, toRead))
+    }
+    return tight
+}
+
+/**
  * Rotates Y-channel luminance 90 degrees clockwise for portrait camera preview.
  */
 private fun rotateYuv90(data: ByteArray, width: Int, height: Int): ByteArray {
@@ -266,6 +300,30 @@ private fun rotateYuv90(data: ByteArray, width: Int, height: Int): ByteArray {
     var i = 0
     for (x in 0 until width) {
         for (y in height - 1 downTo 0) {
+            rotated[i] = data[y * width + x]
+            i++
+        }
+    }
+    return rotated
+}
+
+private fun rotateYuv180(data: ByteArray, width: Int, height: Int): ByteArray {
+    val rotated = ByteArray(width * height)
+    var i = 0
+    for (y in height - 1 downTo 0) {
+        for (x in width - 1 downTo 0) {
+            rotated[i] = data[y * width + x]
+            i++
+        }
+    }
+    return rotated
+}
+
+private fun rotateYuv270(data: ByteArray, width: Int, height: Int): ByteArray {
+    val rotated = ByteArray(width * height)
+    var i = 0
+    for (x in width - 1 downTo 0) {
+        for (y in 0 until height) {
             rotated[i] = data[y * width + x]
             i++
         }
