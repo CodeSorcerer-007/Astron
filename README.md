@@ -13,7 +13,7 @@
 [![Verification](https://img.shields.io/badge/Pixel_3a_XL-8%2F8_UI_%26_Hardware_Passing-brightgreen?style=flat-square&logo=security&logoColor=white)](docs/TEST_REPORT.md)
 [![Android CI](https://github.com/CodeSorcerer-007/Astron/actions/workflows/android-ci.yml/badge.svg)](https://github.com/CodeSorcerer-007/Astron/actions/workflows/android-ci.yml)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Download Release APK](https://img.shields.io/badge/Download-Release_APK_(4.64_MB_signed_%2F_4.55_MB_R8)-orange?style=flat-square&logo=googleplay&logoColor=white)](apk/Astron-v1.0.0-release.apk)
+[![Download Release APK](https://img.shields.io/badge/Download-Release_APK_(4.56_MB)-orange?style=flat-square&logo=googleplay&logoColor=white)](apk/Astron-v1.0.0-release.apk)
 
 <br/>
 
@@ -130,7 +130,7 @@ Astron prioritizes local high-bandwidth links and only enables remote relay tran
 ### 🚀 Quick Start
 
 #### Install Pre-Built APK
-Direct release download (R8-minified & signed): [`apk/Astron-v1.0.0-release.apk`](apk/Astron-v1.0.0-release.apk) (4.64 MB / 4.43 MiB, Android 7.0+ / API 24–36) — or Debug build [`apk/app-debug.apk`](apk/app-debug.apk) (30.85 MB / 29.42 MiB).
+Direct release download (R8-minified & V2-signed): [`apk/Astron-v1.0.0-release.apk`](apk/Astron-v1.0.0-release.apk) (4.56 MB / 4.35 MiB, Android 7.0+ / API 24–36) — or Debug build [`apk/app-debug.apk`](apk/app-debug.apk) (29.82 MB / 28.44 MiB).
 ```bash
 adb install -r apk/Astron-v1.0.0-release.apk
 ```
