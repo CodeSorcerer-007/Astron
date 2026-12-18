@@ -28,38 +28,31 @@ class HistoryRepository(private val context: Context) {
     private val KEY_HISTORY_JSON = stringPreferencesKey("transfer_history_json")
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
-    private var cachedList: MutableList<TransferHistoryRecord>? = null
 
     val historyFlow: Flow<List<TransferHistoryRecord>> = context.historyDataStore.data
         .catch { exception ->
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { prefs ->
-            val rawJson = prefs[KEY_HISTORY_JSON] ?: "[]"
-            val parsed = try {
-                json.decodeFromString<List<TransferHistoryRecord>>(rawJson).sortedByDescending { it.timestamp }
-            } catch (_: Throwable) {
-                emptyList()
-            }
-            mutex.withLock {
-                cachedList = parsed.toMutableList()
-            }
-            parsed
+            decodeRecords(prefs[KEY_HISTORY_JSON]).sortedByDescending { it.timestamp }
         }
+
+    private fun decodeRecords(rawJson: String?): List<TransferHistoryRecord> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        return try {
+            json.decodeFromString<List<TransferHistoryRecord>>(rawJson)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
 
     suspend fun addRecord(record: TransferHistoryRecord) = mutex.withLock {
         try {
             context.historyDataStore.edit { prefs ->
-                val current = cachedList ?: try {
-                    json.decodeFromString<List<TransferHistoryRecord>>(prefs[KEY_HISTORY_JSON] ?: "[]")
-                } catch (_: Throwable) {
-                    emptyList()
-                }
-                val list = current.toMutableList()
+                val list = decodeRecords(prefs[KEY_HISTORY_JSON]).toMutableList()
                 list.removeAll { it.id == record.id }
                 list.add(0, record)
                 val trimmed = list.take(100)
-                cachedList = trimmed.toMutableList()
                 prefs[KEY_HISTORY_JSON] = json.encodeToString(trimmed)
             }
         } catch (_: Throwable) {}
@@ -93,20 +86,13 @@ class HistoryRepository(private val context: Context) {
     suspend fun deleteRecord(id: String) = mutex.withLock {
         try {
             context.historyDataStore.edit { prefs ->
-                val current = cachedList ?: try {
-                    json.decodeFromString<List<TransferHistoryRecord>>(prefs[KEY_HISTORY_JSON] ?: "[]")
-                } catch (_: Throwable) {
-                    emptyList()
-                }
-                val list = current.filter { it.id != id }
-                cachedList = list.toMutableList()
+                val list = decodeRecords(prefs[KEY_HISTORY_JSON]).filter { it.id != id }
                 prefs[KEY_HISTORY_JSON] = json.encodeToString(list)
             }
         } catch (_: Throwable) {}
     }
 
     suspend fun clearHistory() = mutex.withLock {
-        cachedList = mutableListOf()
         try {
             context.historyDataStore.edit { prefs ->
                 prefs[KEY_HISTORY_JSON] = "[]"

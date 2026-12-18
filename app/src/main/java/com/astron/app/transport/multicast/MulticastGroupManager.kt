@@ -2,35 +2,37 @@ package com.astron.app.transport.multicast
 
 import android.content.Context
 import android.net.wifi.WifiManager
-import android.util.Log
 import androidx.core.net.toUri
-import com.astron.app.core.model.ManifestItem
 import com.astron.app.core.model.TransferItem
 import com.astron.app.core.model.TransferManifest
 import com.astron.app.core.security.CryptoManager
 import com.astron.app.core.storage.StorageManager
+import com.astron.app.core.util.AstronLog
+import com.astron.app.core.util.Base64Compat
+import com.astron.app.core.util.NetworkUtils
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.io.InputStream
 import java.io.RandomAccessFile
 import java.net.DatagramPacket
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.nio.ByteBuffer
-import java.util.UUID
+import java.security.KeyPair
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.CRC32
+import javax.crypto.SecretKey
 import javax.inject.Inject
 import javax.inject.Singleton
-import dagger.hilt.android.qualifiers.ApplicationContext
 
 data class MulticastGroupStatus(
     val isRunning: Boolean = false,
@@ -40,6 +42,19 @@ data class MulticastGroupStatus(
     val totalBytes: Long = 0L,
     val currentFileName: String = "",
     val lastError: String? = null
+)
+
+@Serializable
+internal data class MulticastAnnounceHeader(
+    val sessionId: String,
+    val senderDeviceName: String,
+    val senderPubKeyB64: String
+)
+
+@Serializable
+internal data class MulticastGroupBootstrap(
+    val groupSecretB64: String,
+    val manifest: TransferManifest
 )
 
 @Singleton
@@ -63,7 +78,15 @@ class MulticastGroupManager @Inject constructor(
         const val OP_NACK: Byte = 0x05
         const val OP_COMPLETE: Byte = 0x06
         const val OP_PEER_READY: Byte = 0x07
+        const val OP_GROUP_KEY: Byte = 0x08
         const val MAX_CACHED_CHUNKS = 256
+
+        internal fun deriveGroupKeyFromSecret(groupSecretB64: String, sessionId: String): SecretKey =
+            CryptoManager.deriveKeyFromToken(
+                token = groupSecretB64,
+                salt = sessionId.toByteArray(Charsets.UTF_8),
+                info = "Astron-Multicast-AES256-v2"
+            )
 
         fun computeCrc32(data: ByteArray, offset: Int = 0, length: Int = data.size): Long {
             val crc = CRC32()
@@ -94,7 +117,13 @@ class MulticastGroupManager @Inject constructor(
             return recovered
         }
 
-        fun sendNack(socket: MulticastSocket, groupAddress: InetAddress, fileId: String, chunkIndex: Int) {
+        fun sendNack(
+            socket: MulticastSocket,
+            groupAddress: InetAddress,
+            fileId: String,
+            chunkIndex: Int,
+            port: Int = MULTICAST_PORT
+        ) {
             val fBytes = fileId.toByteArray(Charsets.UTF_8)
             val buf = ByteBuffer.allocate(4 + 1 + 2 + fBytes.size + 4)
             buf.putInt(MAGIC)
@@ -103,15 +132,25 @@ class MulticastGroupManager @Inject constructor(
             buf.put(fBytes)
             buf.putInt(chunkIndex)
             try {
-                val packet = DatagramPacket(buf.array(), buf.array().size, groupAddress, MULTICAST_PORT)
+                val packet = DatagramPacket(buf.array(), buf.array().size, groupAddress, port)
                 socket.send(packet)
             } catch (_: Exception) {}
+        }
+
+        internal fun verifySha256Matches(file: File, expectedHash: String?): Boolean {
+            if (expectedHash.isNullOrBlank()) return false
+            if (!file.exists()) return false
+            return runCatching {
+                val actual = file.inputStream().use { CryptoManager.computeSha256(it) }
+                CryptoManager.constantTimeEquals(actual.lowercase(), expectedHash.lowercase())
+            }.getOrDefault(false)
         }
     }
 
     private val json = Json { ignoreUnknownKeys = true }
     private var multicastLock: WifiManager.MulticastLock? = null
     private var activeSocket: MulticastSocket? = null
+    @Volatile
     private var isCancelledFlag = false
 
     private val _status = MutableStateFlow(MulticastGroupStatus())
@@ -119,44 +158,89 @@ class MulticastGroupManager @Inject constructor(
 
     private fun acquireMulticastLock() {
         try {
-            if (multicastLock == null) {
-                val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                multicastLock = wifiManager?.createMulticastLock("astron_multicast_lock")?.apply {
-                    setReferenceCounted(true)
-                    acquire()
-                }
+            val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            multicastLock = wifiManager?.createMulticastLock("AstronMulticastLock")?.apply {
+                setReferenceCounted(false)
+                acquire()
             }
+            AstronLog.d(TAG, "MulticastLock acquired")
         } catch (t: Throwable) {
-            Log.w(TAG, "Could not acquire MulticastLock: ${t.message}")
+            AstronLog.w(TAG, "Could not acquire MulticastLock", t)
         }
     }
 
     private fun releaseMulticastLock() {
         try {
-            multicastLock?.let {
-                if (it.isHeld) it.release()
-            }
+            multicastLock?.takeIf { it.isHeld }?.release()
+            multicastLock = null
         } catch (_: Throwable) {}
-        multicastLock = null
+    }
+
+    private fun buildEncryptedChunkPacket(
+        fileId: String,
+        chunkIndex: Int,
+        plainChunk: ByteArray,
+        groupKey: SecretKey,
+        targetAddress: InetAddress,
+        targetPort: Int
+    ): DatagramPacket {
+        val encrypted = CryptoManager.encryptAesGcm(plainChunk, groupKey)
+        val crc = computeCrc32(encrypted)
+        val nameBytes = fileId.toByteArray(Charsets.UTF_8)
+        val pb = ByteBuffer.allocate(4 + 1 + 2 + nameBytes.size + 4 + 4 + 8 + encrypted.size)
+        pb.putInt(MAGIC)
+        pb.put(OP_CHUNK)
+        pb.putShort(nameBytes.size.toShort())
+        pb.put(nameBytes)
+        pb.putInt(chunkIndex)
+        pb.putInt(encrypted.size)
+        pb.putLong(crc)
+        pb.put(encrypted)
+        return DatagramPacket(pb.array(), pb.array().size, targetAddress, targetPort)
+    }
+
+    private fun buildEncryptedParityPacket(
+        fileId: String,
+        blockIndex: Int,
+        plainParity: ByteArray,
+        groupKey: SecretKey,
+        targetAddress: InetAddress,
+        targetPort: Int
+    ): DatagramPacket {
+        val encryptedParity = CryptoManager.encryptAesGcm(plainParity, groupKey)
+        val parityCrc = computeCrc32(encryptedParity)
+        val nameBytes = fileId.toByteArray(Charsets.UTF_8)
+        val parityBuffer = ByteBuffer.allocate(4 + 1 + 2 + nameBytes.size + 4 + 4 + 8 + encryptedParity.size)
+        parityBuffer.putInt(MAGIC)
+        parityBuffer.put(OP_PARITY)
+        parityBuffer.putShort(nameBytes.size.toShort())
+        parityBuffer.put(nameBytes)
+        parityBuffer.putInt(blockIndex)
+        parityBuffer.putInt(encryptedParity.size)
+        parityBuffer.putLong(parityCrc)
+        parityBuffer.put(encryptedParity)
+        return DatagramPacket(parityBuffer.array(), parityBuffer.array().size, targetAddress, targetPort)
     }
 
     /**
-     * SENDER: Broadcasts a file batch to multiple receivers simultaneously over UDP Multicast.
-     * Includes FEC (Forward Error Correction) parity chunks so packet loss is healed in-stream.
+     * SENDER: Broadcasts files via UDP Multicast using CSPRNG group key wrapped over per-peer ECDH,
+     * encrypted OP_CHUNK and encrypted OP_PARITY FEC frames, plus ARQ NACK retransmission.
      */
     suspend fun startGroupBroadcast(
         manifest: TransferManifest,
         items: List<TransferItem>,
         onProgress: (transferred: Long, total: Long, activeFileName: String) -> Unit,
-        onComplete: (Boolean) -> Unit
+        onComplete: (Boolean) -> Unit,
+        groupIp: String = MULTICAST_IP,
+        groupPort: Int = MULTICAST_PORT
     ) = withContext(Dispatchers.IO) {
         acquireMulticastLock()
         isCancelledFlag = false
-        val groupAddress = InetAddress.getByName(MULTICAST_IP)
+        val groupAddress = InetAddress.getByName(groupIp)
         var socket: MulticastSocket? = null
 
         try {
-            val wifiIf = com.astron.app.core.util.NetworkUtils.getActiveWifiNetworkInterface()
+            val wifiIf = if (groupIp == MULTICAST_IP) NetworkUtils.getActiveWifiNetworkInterface() else null
             socket = MulticastSocket().apply {
                 timeToLive = 2
                 sendBufferSize = 256 * 1024
@@ -171,30 +255,45 @@ class MulticastGroupManager @Inject constructor(
                 totalBytes = manifest.totalBytes
             )
 
-            // 1. Announce Session (repeat 3 times to ensure all listening devices receive manifest)
-            val manifestBytes = json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
-            val announcePacketBuffer = ByteBuffer.allocate(9 + manifestBytes.size)
+            // Fresh CSPRNG 256-bit group secret (never derived from plaintext sessionId)
+            val groupSecretB64 = Base64Compat.encodeToString(CryptoManager.generateRandomBytes(32))
+            val groupKey = deriveGroupKeyFromSecret(groupSecretB64, manifest.sessionId)
+            val bootstrapBytes = json.encodeToString(
+                MulticastGroupBootstrap(groupSecretB64 = groupSecretB64, manifest = manifest)
+            ).toByteArray(Charsets.UTF_8)
+
+            val senderEcKeyPair = CryptoManager.generateEcKeyPair()
+            val senderPubB64 = Base64Compat.encodeToString(CryptoManager.exportPublicKey(senderEcKeyPair.public))
+            val announceHeader = MulticastAnnounceHeader(
+                sessionId = manifest.sessionId,
+                senderDeviceName = manifest.senderDeviceName,
+                senderPubKeyB64 = senderPubB64
+            )
+
+            // 1. Announce minimal session header + ECDH pubkey (no filenames or hashes in plaintext)
+            val headerBytes = json.encodeToString(announceHeader).toByteArray(Charsets.UTF_8)
+            val announcePacketBuffer = ByteBuffer.allocate(9 + headerBytes.size)
             announcePacketBuffer.putInt(MAGIC)
             announcePacketBuffer.put(OP_ANNOUNCE)
-            announcePacketBuffer.putInt(manifestBytes.size)
-            announcePacketBuffer.put(manifestBytes)
+            announcePacketBuffer.putInt(headerBytes.size)
+            announcePacketBuffer.put(headerBytes)
 
             val announcePacket = DatagramPacket(
                 announcePacketBuffer.array(),
                 announcePacketBuffer.array().size,
                 groupAddress,
-                MULTICAST_PORT
+                groupPort
             )
 
             val joinedPeers = mutableSetOf<String>()
             repeat(3) {
                 socket.send(announcePacket)
-                Thread.sleep(100)
+                Thread.sleep(80)
             }
 
-            // Wait up to 900ms for at least one group receiver to acknowledge readiness
-            val readyDeadline = System.currentTimeMillis() + 900
-            val readyBuf = ByteArray(256)
+            // Wait up to 1100ms for joining receivers sending ephemeral ECDH public keys in OP_PEER_READY
+            val readyDeadline = System.currentTimeMillis() + 1100
+            val readyBuf = ByteArray(2048)
             val readyPacket = DatagramPacket(readyBuf, readyBuf.size)
             while (System.currentTimeMillis() < readyDeadline && !isCancelledFlag) {
                 try {
@@ -202,8 +301,37 @@ class MulticastGroupManager @Inject constructor(
                     socket.receive(readyPacket)
                     val bb = ByteBuffer.wrap(readyPacket.data, 0, readyPacket.length)
                     if (bb.remaining() >= 5 && bb.int == MAGIC && bb.get() == OP_PEER_READY) {
-                        readyPacket.address?.hostAddress?.let { joinedPeers.add(it) }
-                        _status.value = _status.value.copy(connectedReceivers = joinedPeers.size)
+                        val peerPubLen = if (bb.remaining() >= 2) (bb.short.toInt() and 0xFFFF) else 0
+                        if (peerPubLen in 1..2048 && bb.remaining() >= peerPubLen) {
+                            val peerPubBytes = ByteArray(peerPubLen)
+                            bb.get(peerPubBytes)
+                            val peerKey = "${readyPacket.address?.hostAddress}:${readyPacket.port}"
+                            val wrapKey = runCatching {
+                                CryptoManager.deriveSharedSecretEcdh(
+                                    privateKey = senderEcKeyPair.private,
+                                    peerPublicKeyBytes = peerPubBytes,
+                                    salt = manifest.sessionId.toByteArray(Charsets.UTF_8),
+                                    info = "Astron-Multicast-KeyWrap-${manifest.sessionId}"
+                                )
+                            }.getOrNull()
+                            if (wrapKey != null) {
+                                val encBootstrap = CryptoManager.encryptAesGcm(bootstrapBytes, wrapKey)
+                                val kb = ByteBuffer.allocate(9 + encBootstrap.size)
+                                kb.putInt(MAGIC)
+                                kb.put(OP_GROUP_KEY)
+                                kb.putInt(encBootstrap.size)
+                                kb.put(encBootstrap)
+                                val keyPacket = DatagramPacket(
+                                    kb.array(),
+                                    kb.array().size,
+                                    readyPacket.address,
+                                    readyPacket.port
+                                )
+                                repeat(2) { socket.send(keyPacket) }
+                                joinedPeers.add(peerKey)
+                                _status.value = _status.value.copy(connectedReceivers = joinedPeers.size)
+                            }
+                        }
                     }
                 } catch (_: java.net.SocketTimeoutException) {
                     break
@@ -212,7 +340,7 @@ class MulticastGroupManager @Inject constructor(
 
             if (joinedPeers.isEmpty()) {
                 val noReceiverMsg = "No receivers joined the Wi-Fi multicast group"
-                Log.w(TAG, noReceiverMsg)
+                AstronLog.w(TAG, noReceiverMsg)
                 _status.value = _status.value.copy(
                     connectedReceivers = 0,
                     lastError = noReceiverMsg
@@ -221,7 +349,6 @@ class MulticastGroupManager @Inject constructor(
                 return@withContext
             }
 
-            val groupKey = CryptoManager.deriveKeyFromToken(manifest.sessionId, info = "Astron-Multicast-AES256")
             var totalBytesSent = 0L
             val sentChunksCache = object : LinkedHashMap<String, ByteArray>(MAX_CACHED_CHUNKS, 0.75f, true) {
                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean {
@@ -247,20 +374,16 @@ class MulticastGroupManager @Inject constructor(
                                 val nackChunkIdx = bb.int
                                 val cached = synchronized(sentChunksCache) { sentChunksCache["$nackFileId:$nackChunkIdx"] }
                                 if (cached != null) {
-                                    val encryptedRetx = CryptoManager.encryptAesGcm(cached, groupKey)
-                                    val chunkCrc = computeCrc32(encryptedRetx)
-                                    val nameBytes = nackFileId.toByteArray(Charsets.UTF_8)
-                                    val pb = ByteBuffer.allocate(4 + 1 + 2 + nameBytes.size + 4 + 4 + 8 + encryptedRetx.size)
-                                    pb.putInt(MAGIC)
-                                    pb.put(OP_CHUNK)
-                                    pb.putShort(nameBytes.size.toShort())
-                                    pb.put(nameBytes)
-                                    pb.putInt(nackChunkIdx)
-                                    pb.putInt(encryptedRetx.size)
-                                    pb.putLong(chunkCrc)
-                                    pb.put(encryptedRetx)
-                                    val retx = DatagramPacket(pb.array(), pb.array().size, groupAddress, MULTICAST_PORT)
-                                    socket.send(retx)
+                                    socket.send(
+                                        buildEncryptedChunkPacket(
+                                            fileId = nackFileId,
+                                            chunkIndex = nackChunkIdx,
+                                            plainChunk = cached,
+                                            groupKey = groupKey,
+                                            targetAddress = groupAddress,
+                                            targetPort = groupPort
+                                        )
+                                    )
                                 }
                             }
                         }
@@ -270,7 +393,7 @@ class MulticastGroupManager @Inject constructor(
                 }
             }
 
-            // 2. Stream File Chunks with Forward Error Correction (FEC)
+            // 2. Stream encrypted file chunks with encrypted FEC XOR Parity chunks
             for (item in items) {
                 if (isCancelledFlag) break
                 val inStream = try {
@@ -296,91 +419,77 @@ class MulticastGroupManager @Inject constructor(
                             sentChunksCache["${item.id}:$chunkIndex"] = currentChunk
                         }
 
-                        val encryptedChunk = CryptoManager.encryptAesGcm(currentChunk, groupKey)
-                        val chunkCrc = computeCrc32(encryptedChunk)
-                        val nameBytes = item.id.toByteArray(Charsets.UTF_8)
-                        val packetBuffer = ByteBuffer.allocate(4 + 1 + 2 + nameBytes.size + 4 + 4 + 8 + encryptedChunk.size)
-                        packetBuffer.putInt(MAGIC)
-                        packetBuffer.put(OP_CHUNK)
-                        packetBuffer.putShort(nameBytes.size.toShort())
-                        packetBuffer.put(nameBytes)
-                        packetBuffer.putInt(chunkIndex)
-                        packetBuffer.putInt(encryptedChunk.size)
-                        packetBuffer.putLong(chunkCrc)
-                        packetBuffer.put(encryptedChunk)
-
-                        val packet = DatagramPacket(packetBuffer.array(), packetBuffer.array().size, groupAddress, MULTICAST_PORT)
-                        socket.send(packet)
+                        socket.send(
+                            buildEncryptedChunkPacket(
+                                fileId = item.id,
+                                chunkIndex = chunkIndex,
+                                plainChunk = currentChunk,
+                                groupKey = groupKey,
+                                targetAddress = groupAddress,
+                                targetPort = groupPort
+                            )
+                        )
 
                         totalBytesSent += bytesRead
                         _status.value = _status.value.copy(totalTransferredBytes = totalBytesSent)
                         onProgress(totalBytesSent, manifest.totalBytes, item.name)
 
-                        // Forward Error Correction: Send XOR Parity Chunk every FEC_BLOCK_SIZE chunks
+                        // Encrypted Forward Error Correction Parity Chunk
                         if (fecBlockChunks.size == FEC_BLOCK_SIZE) {
                             val parity = xorParity(fecBlockChunks)
-                            val parityCrc = computeCrc32(parity)
-                            val parityBuffer = ByteBuffer.allocate(4 + 1 + 2 + nameBytes.size + 4 + 4 + 8 + parity.size)
-                            parityBuffer.putInt(MAGIC)
-                            parityBuffer.put(OP_PARITY)
-                            parityBuffer.putShort(nameBytes.size.toShort())
-                            parityBuffer.put(nameBytes)
-                            parityBuffer.putInt(chunkIndex / FEC_BLOCK_SIZE)
-                            parityBuffer.putInt(parity.size)
-                            parityBuffer.putLong(parityCrc)
-                            parityBuffer.put(parity)
-
-                            val parityPacket = DatagramPacket(parityBuffer.array(), parityBuffer.array().size, groupAddress, MULTICAST_PORT)
-                            socket.send(parityPacket)
+                            socket.send(
+                                buildEncryptedParityPacket(
+                                    fileId = item.id,
+                                    blockIndex = chunkIndex / FEC_BLOCK_SIZE,
+                                    plainParity = parity,
+                                    groupKey = groupKey,
+                                    targetAddress = groupAddress,
+                                    targetPort = groupPort
+                                )
+                            )
                             fecBlockChunks.clear()
                         }
 
                         chunkIndex++
-                        // Throttle slightly to avoid overwhelming network switch
                         Thread.sleep(1)
                     }
 
-                    // Flush residual parity if any remaining
-                    if (fecBlockChunks.isNotEmpty()) {
+                    // Flush residual parity encrypted as well (prevents plaintext leakage on tail chunks!)
+                    if (fecBlockChunks.isNotEmpty() && !isCancelledFlag) {
                         val parity = xorParity(fecBlockChunks)
-                        val parityCrc = computeCrc32(parity)
-                        val nameBytes = item.id.toByteArray(Charsets.UTF_8)
-                        val parityBuffer = ByteBuffer.allocate(4 + 1 + 2 + nameBytes.size + 4 + 4 + 8 + parity.size)
-                        parityBuffer.putInt(MAGIC)
-                        parityBuffer.put(OP_PARITY)
-                        parityBuffer.putShort(nameBytes.size.toShort())
-                        parityBuffer.put(nameBytes)
-                        parityBuffer.putInt(chunkIndex / FEC_BLOCK_SIZE)
-                        parityBuffer.putInt(parity.size)
-                        parityBuffer.putLong(parityCrc)
-                        parityBuffer.put(parity)
-
-                        val parityPacket = DatagramPacket(parityBuffer.array(), parityBuffer.array().size, groupAddress, MULTICAST_PORT)
-                        socket.send(parityPacket)
+                        socket.send(
+                            buildEncryptedParityPacket(
+                                fileId = item.id,
+                                blockIndex = chunkIndex / FEC_BLOCK_SIZE,
+                                plainParity = parity,
+                                groupKey = groupKey,
+                                targetAddress = groupAddress,
+                                targetPort = groupPort
+                            )
+                        )
                     }
                 }
             }
 
-            // Allow receivers to request any missing chunks before completing
-            handleIncomingNacks(200)
-
-            // 3. Announce Complete
-            val completeBuf = ByteBuffer.allocate(5)
-            completeBuf.putInt(MAGIC)
-            completeBuf.put(OP_COMPLETE)
-            val compPacket = DatagramPacket(completeBuf.array(), completeBuf.array().size, groupAddress, MULTICAST_PORT)
-            repeat(3) {
-                socket.send(compPacket)
-                Thread.sleep(80)
+            if (!isCancelledFlag) {
+                handleIncomingNacks(200)
+                val completeBuf = ByteBuffer.allocate(5)
+                completeBuf.putInt(MAGIC)
+                completeBuf.put(OP_COMPLETE)
+                val compPacket = DatagramPacket(completeBuf.array(), completeBuf.array().size, groupAddress, groupPort)
+                repeat(3) {
+                    socket.send(compPacket)
+                    Thread.sleep(60)
+                }
+                handleIncomingNacks(150)
             }
-            handleIncomingNacks(150)
 
             onComplete(!isCancelledFlag)
         } catch (e: Exception) {
-            Log.e(TAG, "Multicast group broadcast error", e)
+            AstronLog.e(TAG, "Multicast group broadcast error", e)
             onComplete(false)
         } finally {
-            socket?.close()
+            try { socket?.close() } catch (_: Exception) {}
             activeSocket = null
             releaseMulticastLock()
             _status.value = _status.value.copy(isRunning = false)
@@ -388,46 +497,128 @@ class MulticastGroupManager @Inject constructor(
     }
 
     /**
-     * RECEIVER: Joins the multicast group and receives files broadcast to the room.
+     * RECEIVER: Joins the multicast group, performs ECDH key unwrap for [groupKey],
+     * writes chunks + recovered FEC chunks to `.astron_tmp` staging, verifies mandatory SHA-256,
+     * and atomically commits verified files.
      */
     suspend fun startGroupReceiver(
         onManifestReceived: (TransferManifest) -> Unit,
         onProgress: (transferred: Long, total: Long, activeFileName: String) -> Unit,
         onFileFinished: (fileId: String, completedFile: File) -> Unit,
-        onComplete: (Boolean) -> Unit = {}
+        onComplete: (Boolean) -> Unit = {},
+        groupIp: String = MULTICAST_IP,
+        groupPort: Int = MULTICAST_PORT,
+        onReceiverListening: ((Int) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
         acquireMulticastLock()
         isCancelledFlag = false
-        val groupAddress = InetAddress.getByName(MULTICAST_IP)
-        val groupSocketAddress = java.net.InetSocketAddress(groupAddress, MULTICAST_PORT)
-        val wifiIf = com.astron.app.core.util.NetworkUtils.getActiveWifiNetworkInterface()
+        val isMulticastAddr = InetAddress.getByName(groupIp).isMulticastAddress
+        val groupAddress = InetAddress.getByName(groupIp)
+        val groupSocketAddress = InetSocketAddress(groupAddress, groupPort)
+        val wifiIf = if (isMulticastAddr) NetworkUtils.getActiveWifiNetworkInterface() else null
         var socket: MulticastSocket? = null
 
+        val stagingFiles = ConcurrentHashMap<String, File>()
+        val targetFiles = ConcurrentHashMap<String, File>()
+        val fileWriters = ConcurrentHashMap<String, RandomAccessFile>()
+
         try {
-            socket = MulticastSocket(MULTICAST_PORT).apply {
+            socket = MulticastSocket(groupPort).apply {
                 reuseAddress = true
                 receiveBufferSize = 512 * 1024
-                try {
-                    if (wifiIf != null) {
-                        joinGroup(groupSocketAddress, wifiIf)
-                    } else {
+                if (isMulticastAddr) {
+                    try {
+                        if (wifiIf != null) joinGroup(groupSocketAddress, wifiIf) else joinGroup(groupAddress)
+                    } catch (_: Exception) {
                         joinGroup(groupAddress)
                     }
-                } catch (e: Exception) {
-                    joinGroup(groupAddress)
                 }
             }
             activeSocket = socket
+            val boundLocalPort = socket.localPort
+            onReceiverListening?.invoke(boundLocalPort)
             _status.value = MulticastGroupStatus(isRunning = true, isSender = false)
 
             val buffer = ByteArray(65535)
             var activeManifest: TransferManifest? = null
-            val fileWriters = ConcurrentHashMap<String, RandomAccessFile>()
+            var activeGroupKey: SecretKey? = null
+            var pendingAnnounceHeader: MulticastAnnounceHeader? = null
+            var rxEcKeyPair: KeyPair? = null
+
             val writtenBytesPerFile = ConcurrentHashMap<String, Long>()
             val receivedChunksPerFile = ConcurrentHashMap<String, MutableSet<Int>>()
             val fileBlockChunks = ConcurrentHashMap<String, ConcurrentHashMap<Int, ConcurrentHashMap<Int, ByteArray>>>()
-            val fileBlockParity = ConcurrentHashMap<String, ConcurrentHashMap<Int, ByteArray>>()
+            val committedFiles = ConcurrentHashMap.newKeySet<String>()
             var totalReceived = 0L
+
+            fun openStagingWriter(fileId: String, fileName: String, relativePath: String): RandomAccessFile {
+                return fileWriters.getOrPut(fileId) {
+                    val dest = storageManager.createDestinationFile(fileName, relativePath)
+                    val staging = storageManager.getStagingFile(dest)
+                    staging.parentFile?.mkdirs()
+                    if (staging.exists()) staging.delete()
+                    targetFiles[fileId] = dest
+                    stagingFiles[fileId] = staging
+                    RandomAccessFile(staging, "rw")
+                }
+            }
+
+            fun finalizeFileIfVerified(fileId: String, writer: RandomAccessFile?): Boolean {
+                val manifestItem = activeManifest?.items?.find { it.id == fileId } ?: return false
+                try { writer?.close() } catch (_: Exception) {}
+                fileWriters.remove(fileId)
+                val staging = stagingFiles.remove(fileId)
+                val target = targetFiles.remove(fileId)
+                if (staging == null || target == null) return false
+
+                return if (verifySha256Matches(staging, manifestItem.checksumSha256)) {
+                    val committed = storageManager.commitStagingFile(staging, target)
+                    committedFiles.add(fileId)
+                    onFileFinished(fileId, committed)
+                    true
+                } else {
+                    staging.delete()
+                    false
+                }
+            }
+
+            fun decryptAndApplyChunk(fileId: String, chunkIndex: Int, crc: Long, wirePayload: ByteArray): Boolean {
+                val gKey = activeGroupKey ?: return false
+                val activeM = activeManifest ?: return false
+                if (chunkIndex < 0) return false
+                if (computeCrc32(wirePayload) != crc) return false
+                val payload = try { CryptoManager.decryptAesGcm(wirePayload, gKey) } catch (_: Throwable) { null } ?: return false
+
+                val receivedSet = receivedChunksPerFile.getOrPut(fileId) { ConcurrentHashMap.newKeySet() }
+                if (!receivedSet.add(chunkIndex)) return true
+
+                val manifestItem = activeM.items.find { it.id == fileId } ?: return false
+                val fileName = CryptoManager.sanitizeFilename(manifestItem.name)
+                val writer = openStagingWriter(fileId, fileName, manifestItem.relativePath)
+
+                val offset = chunkIndex.toLong() * CHUNK_DATA_SIZE
+                writer.seek(offset)
+                writer.write(payload)
+
+                val blockIdx = chunkIndex / FEC_BLOCK_SIZE
+                val blocks = fileBlockChunks.getOrPut(fileId) { ConcurrentHashMap() }
+                val block = blocks.getOrPut(blockIdx) { ConcurrentHashMap() }
+                block[chunkIndex] = payload
+
+                val prev = writtenBytesPerFile[fileId] ?: 0L
+                val updated = prev + payload.size
+                writtenBytesPerFile[fileId] = updated
+
+                totalReceived += payload.size
+                _status.value = _status.value.copy(totalTransferredBytes = totalReceived, currentFileName = fileName)
+                onProgress(totalReceived, activeM.totalBytes, fileName)
+
+                if (updated >= manifestItem.size) {
+                    fileBlockChunks[fileId]?.remove(blockIdx)
+                    finalizeFileIfVerified(fileId, writer)
+                }
+                return true
+            }
 
             while (isActive && !isCancelledFlag) {
                 val packet = DatagramPacket(buffer, buffer.size)
@@ -437,36 +628,61 @@ class MulticastGroupManager @Inject constructor(
 
                 if (packet.length < 5) continue
                 val byteBuffer = ByteBuffer.wrap(packet.data, 0, packet.length)
-                val magic = byteBuffer.int
-                if (magic != MAGIC) continue
+                if (byteBuffer.int != MAGIC) continue
 
-                val op = byteBuffer.get()
-                when (op) {
+                when (byteBuffer.get()) {
                     OP_ANNOUNCE -> {
-                        val manifestLen = byteBuffer.int
-                        if (manifestLen <= byteBuffer.remaining()) {
-                            val manifestBytes = ByteArray(manifestLen)
-                            byteBuffer.get(manifestBytes)
-                            try {
-                                val manifest = json.decodeFromString<TransferManifest>(String(manifestBytes, Charsets.UTF_8))
-                                activeManifest = manifest
-                                val readyBuf = ByteBuffer.allocate(5)
+                        val headerLen = byteBuffer.int
+                        if (headerLen in 1..byteBuffer.remaining()) {
+                            val headerBytes = ByteArray(headerLen)
+                            byteBuffer.get(headerBytes)
+                            runCatching {
+                                val header = json.decodeFromString<MulticastAnnounceHeader>(String(headerBytes, Charsets.UTF_8))
+                                pendingAnnounceHeader = header
+                                val kp = rxEcKeyPair ?: CryptoManager.generateEcKeyPair().also { rxEcKeyPair = it }
+                                val pubBytes = CryptoManager.exportPublicKey(kp.public)
+                                val readyBuf = ByteBuffer.allocate(4 + 1 + 2 + pubBytes.size)
                                 readyBuf.putInt(MAGIC)
                                 readyBuf.put(OP_PEER_READY)
-                                try {
-                                    socket.send(DatagramPacket(readyBuf.array(), readyBuf.array().size, packet.address, packet.port))
-                                } catch (_: Exception) {}
-                                onManifestReceived(manifest)
-                                _status.value = _status.value.copy(totalBytes = manifest.totalBytes)
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Error decoding group manifest", e)
+                                readyBuf.putShort(pubBytes.size.toShort())
+                                readyBuf.put(pubBytes)
+                                socket.send(DatagramPacket(readyBuf.array(), readyBuf.array().size, packet.address, packet.port))
+                            }.onFailure {
+                                AstronLog.w(TAG, "Error decoding multicast announce header", it)
+                            }
+                        }
+                    }
+
+                    OP_GROUP_KEY -> {
+                        val encLen = byteBuffer.int
+                        val header = pendingAnnounceHeader
+                        val kp = rxEcKeyPair
+                        if (header != null && kp != null && encLen in 28..byteBuffer.remaining()) {
+                            val encBytes = ByteArray(encLen)
+                            byteBuffer.get(encBytes)
+                            runCatching {
+                                val senderPubBytes = Base64Compat.decode(header.senderPubKeyB64)
+                                val wrapKey = CryptoManager.deriveSharedSecretEcdh(
+                                    privateKey = kp.private,
+                                    peerPublicKeyBytes = senderPubBytes,
+                                    salt = header.sessionId.toByteArray(Charsets.UTF_8),
+                                    info = "Astron-Multicast-KeyWrap-${header.sessionId}"
+                                )
+                                val decBytes = CryptoManager.decryptAesGcm(encBytes, wrapKey)
+                                val bootstrap = json.decodeFromString<MulticastGroupBootstrap>(String(decBytes, Charsets.UTF_8))
+                                activeGroupKey = deriveGroupKeyFromSecret(bootstrap.groupSecretB64, bootstrap.manifest.sessionId)
+                                activeManifest = bootstrap.manifest
+                                onManifestReceived(bootstrap.manifest)
+                                _status.value = _status.value.copy(totalBytes = bootstrap.manifest.totalBytes)
+                            }.onFailure {
+                                AstronLog.w(TAG, "Failed decrypting multicast group key", it)
                             }
                         }
                     }
 
                     OP_CHUNK -> {
                         val nameLen = byteBuffer.short.toInt() and 0xFFFF
-                        if (byteBuffer.remaining() >= nameLen + 4 + 4 + 8) {
+                        if (byteBuffer.remaining() >= nameLen + 16) {
                             val nameBytes = ByteArray(nameLen)
                             byteBuffer.get(nameBytes)
                             val fileId = String(nameBytes, Charsets.UTF_8)
@@ -476,82 +692,34 @@ class MulticastGroupManager @Inject constructor(
                             if (payloadLen > 0 && payloadLen <= byteBuffer.remaining()) {
                                 val wirePayload = ByteArray(payloadLen)
                                 byteBuffer.get(wirePayload)
-
-                                // Verify CRC32 over encrypted wire payload, then decrypt AES-256-GCM
-                                val activeM = activeManifest
-                                val payload = if (computeCrc32(wirePayload) == crc && activeM != null) {
-                                    val groupKey = CryptoManager.deriveKeyFromToken(activeM.sessionId, info = "Astron-Multicast-AES256")
-                                    try { CryptoManager.decryptAesGcm(wirePayload, groupKey) } catch (_: Throwable) { null }
-                                } else null
-
-                                if (payload != null) {
-                                    val receivedSet = receivedChunksPerFile.getOrPut(fileId) { ConcurrentHashMap.newKeySet() }
-                                    if (receivedSet.add(chunkIndex)) {
-                                        val manifestItem = activeM?.items?.find { it.id == fileId }
-                                        val fileName = CryptoManager.sanitizeFilename(manifestItem?.name ?: "multicast_file_$fileId")
-
-                                        val writer = fileWriters.getOrPut(fileId) {
-                                            val dest = File(storageManager.downloadDirectory, fileName)
-                                            RandomAccessFile(dest, "rw")
-                                        }
-
-                                        val offset = chunkIndex.toLong() * CHUNK_DATA_SIZE
-                                        writer.seek(offset)
-                                        writer.write(payload)
-
-                                        // Store for FEC parity recovery (bounded per block)
-                                        val blockIdx = chunkIndex / FEC_BLOCK_SIZE
-                                        val blocks = fileBlockChunks.getOrPut(fileId) { ConcurrentHashMap() }
-                                        val block = blocks.getOrPut(blockIdx) { ConcurrentHashMap() }
-                                        block[chunkIndex] = payload
-
-                                        val prev = writtenBytesPerFile[fileId] ?: 0L
-                                        val updated = prev + payload.size
-                                        writtenBytesPerFile[fileId] = updated
-
-                                        totalReceived += payload.size
-                                        _status.value = _status.value.copy(
-                                            totalTransferredBytes = totalReceived,
-                                            currentFileName = fileName
-                                        )
-                                        onProgress(totalReceived, activeM?.totalBytes ?: totalReceived, fileName)
-
-                                        if (manifestItem != null && updated >= manifestItem.size) {
-                                            try { writer.close() } catch (_: Exception) {}
-                                            fileWriters.remove(fileId)
-                                            fileBlockChunks[fileId]?.remove(blockIdx)
-                                            val finishedFile = File(storageManager.downloadDirectory, fileName)
-                                            if (verifySha256Matches(finishedFile, manifestItem.checksumSha256)) {
-                                                onFileFinished(fileId, finishedFile)
-                                            } else {
-                                                finishedFile.delete()
-                                            }
-                                        }
-                                    }
-                                }
+                                decryptAndApplyChunk(fileId, chunkIndex, crc, wirePayload)
                             }
                         }
                     }
 
                     OP_PARITY -> {
+                        val gKey = activeGroupKey
+                        val activeM = activeManifest
                         val nameLen = byteBuffer.short.toInt() and 0xFFFF
-                        if (byteBuffer.remaining() >= nameLen + 4 + 4 + 8) {
+                        if (gKey != null && activeM != null && byteBuffer.remaining() >= nameLen + 16) {
                             val nameBytes = ByteArray(nameLen)
                             byteBuffer.get(nameBytes)
                             val fileId = String(nameBytes, Charsets.UTF_8)
                             val blockIndex = byteBuffer.int
                             val parityLen = byteBuffer.int
                             val crc = byteBuffer.long
-                            if (parityLen <= byteBuffer.remaining()) {
-                                val parityPayload = ByteArray(parityLen)
-                                byteBuffer.get(parityPayload)
+                            if (parityLen in 28..byteBuffer.remaining()) {
+                                val wireParity = ByteArray(parityLen)
+                                byteBuffer.get(wireParity)
 
-                                if (computeCrc32(parityPayload) == crc) {
-                                    val parities = fileBlockParity.getOrPut(fileId) { ConcurrentHashMap() }
-                                    parities[blockIndex] = parityPayload
-
-                                    val manifestItem = activeManifest?.items?.find { it.id == fileId }
-                                    if (manifestItem != null) {
+                                if (computeCrc32(wireParity) == crc) {
+                                    val parityPayload = try {
+                                        CryptoManager.decryptAesGcm(wireParity, gKey)
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                    val manifestItem = activeM.items.find { it.id == fileId }
+                                    if (parityPayload != null && manifestItem != null) {
                                         val totalFileChunks = ((manifestItem.size + CHUNK_DATA_SIZE - 1) / CHUNK_DATA_SIZE).toInt()
                                         val startChunk = blockIndex * FEC_BLOCK_SIZE
                                         val endChunk = minOf(startChunk + FEC_BLOCK_SIZE, totalFileChunks)
@@ -560,7 +728,6 @@ class MulticastGroupManager @Inject constructor(
                                         val receivedSet = receivedChunksPerFile.getOrPut(fileId) { ConcurrentHashMap.newKeySet() }
                                         val missingInBlock = (startChunk until endChunk).filter { !receivedSet.contains(it) }
 
-                                        // Forward Error Correction: If exactly 1 chunk was dropped, recover it instantly!
                                         if (missingInBlock.size == 1) {
                                             val missingChunkIndex = missingInBlock.first()
                                             val blocks = fileBlockChunks.getOrPut(fileId) { ConcurrentHashMap() }
@@ -579,10 +746,7 @@ class MulticastGroupManager @Inject constructor(
 
                                                 if (receivedSet.add(missingChunkIndex)) {
                                                     val safeName = CryptoManager.sanitizeFilename(manifestItem.name)
-                                                    val writer = fileWriters.getOrPut(fileId) {
-                                                        val dest = File(storageManager.downloadDirectory, safeName)
-                                                        RandomAccessFile(dest, "rw")
-                                                    }
+                                                    val writer = openStagingWriter(fileId, safeName, manifestItem.relativePath)
                                                     val offset = missingChunkIndex.toLong() * CHUNK_DATA_SIZE
                                                     writer.seek(offset)
                                                     writer.write(validRecovered)
@@ -596,24 +760,16 @@ class MulticastGroupManager @Inject constructor(
                                                         totalTransferredBytes = totalReceived,
                                                         currentFileName = safeName
                                                     )
-                                                    onProgress(totalReceived, activeManifest.totalBytes, safeName)
+                                                    onProgress(totalReceived, activeM.totalBytes, safeName)
 
                                                     if (updated >= manifestItem.size) {
-                                                        try { writer.close() } catch (_: Exception) {}
-                                                        fileWriters.remove(fileId)
-                                                        val finishedFile = File(storageManager.downloadDirectory, safeName)
-                                                        if (verifySha256Matches(finishedFile, manifestItem.checksumSha256)) {
-                                                            onFileFinished(fileId, finishedFile)
-                                                        } else {
-                                                            finishedFile.delete()
-                                                        }
+                                                        finalizeFileIfVerified(fileId, writer)
                                                     }
                                                 }
                                             }
                                         } else if (missingInBlock.size > 1) {
-                                            // More than 1 chunk missing in block: Send OP_NACK for ARQ retransmission
                                             for (missingChunkIndex in missingInBlock) {
-                                                sendNack(socket, groupAddress, fileId, missingChunkIndex)
+                                                sendNack(socket, groupAddress, fileId, missingChunkIndex, groupPort)
                                             }
                                         }
                                     }
@@ -623,7 +779,6 @@ class MulticastGroupManager @Inject constructor(
                     }
 
                     OP_COMPLETE -> {
-                        // Check for any remaining missing chunks across all manifest items
                         val missingChunks = mutableListOf<Pair<String, Int>>()
                         activeManifest?.items?.forEach { item ->
                             val totalFileChunks = ((item.size + CHUNK_DATA_SIZE - 1) / CHUNK_DATA_SIZE).toInt()
@@ -637,9 +792,8 @@ class MulticastGroupManager @Inject constructor(
 
                         if (missingChunks.isNotEmpty()) {
                             for ((fId, cIdx) in missingChunks) {
-                                sendNack(socket, groupAddress, fId, cIdx)
+                                sendNack(socket, groupAddress, fId, cIdx, groupPort)
                             }
-                            // Listen briefly for arriving retransmitted OP_CHUNK packets
                             val retxBuffer = ByteArray(2048)
                             val retxPacket = DatagramPacket(retxBuffer, retxBuffer.size)
                             val retxDeadline = System.currentTimeMillis() + 350
@@ -650,7 +804,7 @@ class MulticastGroupManager @Inject constructor(
                                     val bb = ByteBuffer.wrap(retxPacket.data, 0, retxPacket.length)
                                     if (bb.remaining() >= 5 && bb.int == MAGIC && bb.get() == OP_CHUNK) {
                                         val nLen = bb.short.toInt() and 0xFFFF
-                                        if (bb.remaining() >= nLen + 4 + 4 + 8) {
+                                        if (bb.remaining() >= nLen + 16) {
                                             val nBytes = ByteArray(nLen)
                                             bb.get(nBytes)
                                             val fId = String(nBytes, Charsets.UTF_8)
@@ -660,26 +814,7 @@ class MulticastGroupManager @Inject constructor(
                                             if (pLen > 0 && pLen <= bb.remaining()) {
                                                 val wirePayload = ByteArray(pLen)
                                                 bb.get(wirePayload)
-                                                val activeM = activeManifest
-                                                val payload = if (computeCrc32(wirePayload) == cCrc && activeM != null) {
-                                                    val groupKey = CryptoManager.deriveKeyFromToken(activeM.sessionId, info = "Astron-Multicast-AES256")
-                                                    try { CryptoManager.decryptAesGcm(wirePayload, groupKey) } catch (_: Throwable) { null }
-                                                } else null
-                                                if (payload != null) {
-                                                    val rcvSet = receivedChunksPerFile.getOrPut(fId) { ConcurrentHashMap.newKeySet() }
-                                                    if (rcvSet.add(cIdx)) {
-                                                        val mItem = activeM?.items?.find { it.id == fId }
-                                                        val fName = CryptoManager.sanitizeFilename(mItem?.name ?: "multicast_file_$fId")
-                                                        val writer = fileWriters.getOrPut(fId) {
-                                                            val dest = File(storageManager.downloadDirectory, fName)
-                                                            RandomAccessFile(dest, "rw")
-                                                        }
-                                                        writer.seek(cIdx.toLong() * CHUNK_DATA_SIZE)
-                                                        writer.write(payload)
-                                                        val prev = writtenBytesPerFile[fId] ?: 0L
-                                                        writtenBytesPerFile[fId] = prev + payload.size
-                                                    }
-                                                }
+                                                decryptAndApplyChunk(fId, cIdx, cCrc, wirePayload)
                                             }
                                         }
                                     }
@@ -690,48 +825,31 @@ class MulticastGroupManager @Inject constructor(
                         }
 
                         var allVerified = true
-                        for ((fileId, writer) in fileWriters) {
-                            val manifestItem = activeManifest?.items?.find { it.id == fileId }
-                            val written = writtenBytesPerFile[fileId] ?: 0L
-                            try {
-                                writer.close()
-                                if (manifestItem != null && written >= manifestItem.size) {
-                                    val safeName = CryptoManager.sanitizeFilename(manifestItem.name)
-                                    val finishedFile = File(storageManager.downloadDirectory, safeName)
-                                    if (verifySha256Matches(finishedFile, manifestItem.checksumSha256)) {
-                                        onFileFinished(fileId, finishedFile)
-                                    } else {
-                                        finishedFile.delete()
-                                        allVerified = false
-                                    }
-                                }
-                            } catch (_: Exception) {
+                        for ((fileId, writer) in fileWriters.toMap()) {
+                            if (!finalizeFileIfVerified(fileId, writer)) {
                                 allVerified = false
                             }
                         }
-                        fileWriters.clear()
                         val allCompleted = allVerified && activeManifest != null && activeManifest.items.all { item ->
-                            (writtenBytesPerFile[item.id] ?: 0L) >= item.size
+                            committedFiles.contains(item.id)
                         }
                         onComplete(allCompleted)
                         break
                     }
                 }
             }
-
-            fileWriters.values.forEach { try { it.close() } catch (_: Exception) {} }
         } catch (e: Exception) {
-            Log.e(TAG, "Multicast receiver error", e)
+            AstronLog.e(TAG, "Multicast receiver error", e)
             onComplete(false)
         } finally {
+            fileWriters.values.forEach { try { it.close() } catch (_: Exception) {} }
+            stagingFiles.values.forEach { try { it.delete() } catch (_: Exception) {} }
             try {
-                if (wifiIf != null) {
-                    socket?.leaveGroup(groupSocketAddress, wifiIf)
-                } else {
-                    socket?.leaveGroup(groupAddress)
+                if (isMulticastAddr) {
+                    if (wifiIf != null) socket?.leaveGroup(groupSocketAddress, wifiIf) else socket?.leaveGroup(groupAddress)
                 }
             } catch (_: Exception) {}
-            socket?.close()
+            try { socket?.close() } catch (_: Exception) {}
             activeSocket = null
             releaseMulticastLock()
             _status.value = _status.value.copy(isRunning = false)
@@ -740,18 +858,9 @@ class MulticastGroupManager @Inject constructor(
 
     fun stopGroupTransfer() {
         isCancelledFlag = true
-        activeSocket?.close()
+        try { activeSocket?.close() } catch (_: Exception) {}
         activeSocket = null
         releaseMulticastLock()
         _status.value = MulticastGroupStatus()
-    }
-
-    private fun verifySha256Matches(file: File, expectedHash: String?): Boolean {
-        if (expectedHash.isNullOrBlank()) return true
-        if (!file.exists()) return false
-        return runCatching {
-            val actual = file.inputStream().use { CryptoManager.computeSha256(it) }
-            actual.equals(expectedHash, ignoreCase = true)
-        }.getOrDefault(false)
     }
 }

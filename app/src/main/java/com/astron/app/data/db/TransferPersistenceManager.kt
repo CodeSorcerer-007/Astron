@@ -82,6 +82,7 @@ class TransferPersistenceManager @Inject constructor(
                 peerId = peer.id,
                 peerName = peer.name,
                 peerAddress = peer.hostAddress,
+                peerPort = peer.port,
                 transportType = peer.transportType,
                 totalBytes = manifest.totalBytes,
                 transferredBytes = 0L,

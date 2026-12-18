@@ -39,7 +39,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.astron.app.R
 import com.astron.app.core.model.TransferDirection
 import com.astron.app.core.util.NetworkUtils
@@ -78,7 +78,7 @@ fun HistoryScreen(
     onNavigateBack: () -> Unit,
     viewModel: HistoryViewModel = hiltViewModel()
 ) {
-    val historyList by viewModel.historyRecords.collectAsState()
+    val historyList by viewModel.historyRecords.collectAsStateWithLifecycle()
     val dateFormat = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
     var showClearDialog by remember { mutableStateOf(false) }
 
@@ -90,12 +90,12 @@ fun HistoryScreen(
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
             topBar = {
                 TopAppBar(
-                    title = { Text("Transfer History", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                    title = { Text(stringResource(R.string.nav_history), color = TextPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.btn_back),
                                 tint = TextPrimary
                             )
                         }
@@ -140,14 +140,14 @@ fun HistoryScreen(
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "No recent transfers",
+                        text = stringResource(R.string.history_empty_title),
                         color = TextPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Your completed transfers will appear here.",
+                        text = stringResource(R.string.history_empty_sub),
                         color = TextSecondary,
                         fontSize = 13.sp
                     )

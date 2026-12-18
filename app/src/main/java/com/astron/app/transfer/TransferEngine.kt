@@ -136,11 +136,14 @@ class TransferEngine(
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var activeJob: Job? = null
+    private var wifiDirectDiscoveryJob: Job? = null
+    private var wifiAwareDiscoveryJob: Job? = null
     private var isCancelledFlag = false
     @Volatile
     private var lastTransportFailureReason: String? = null
 
     override fun close() {
+        stopPeerDiscovery()
         activeJob?.cancel()
         soundFeedbackManager.close()
         transportRegistry.close()
@@ -252,7 +255,8 @@ class TransferEngine(
         try {
             wifiDirectManager.startDiscovery(
                 onSuccess = {
-                    scope.launch {
+                    wifiDirectDiscoveryJob?.cancel()
+                    wifiDirectDiscoveryJob = scope.launch {
                         wifiDirectManager.discoveredDevices.collect { p2pDevices ->
                             val peers = p2pDevices.map { dev ->
                                 val devName = try { dev.deviceName.ifBlank { "Wi-Fi Direct Peer" } } catch (_: Exception) { "Wi-Fi Direct Peer" }
@@ -283,7 +287,8 @@ class TransferEngine(
             wifiAwareTransport.attach(
                 onAttached = {
                     wifiAwareTransport.startDiscovery()
-                    scope.launch {
+                    wifiAwareDiscoveryJob?.cancel()
+                    wifiAwareDiscoveryJob = scope.launch {
                         wifiAwareTransport.discoveredPeers.collect { awarePeers ->
                             if (awarePeers.isNotEmpty()) {
                                 _discoveredPeers.update { current ->
@@ -310,6 +315,10 @@ class TransferEngine(
     }
 
     fun stopPeerDiscovery() {
+        wifiDirectDiscoveryJob?.cancel()
+        wifiDirectDiscoveryJob = null
+        wifiAwareDiscoveryJob?.cancel()
+        wifiAwareDiscoveryJob = null
         lanTransport.stopDiscovery()
         bluetoothTransport.stopDiscovery()
         bleBeaconManager.stopScanning()
@@ -419,15 +428,21 @@ class TransferEngine(
                     val relayHost = preferencesRepository.relayHostFlow.first().trim()
                     val relayPort = preferencesRepository.relayPortFlow.first()
                     val relayUseTls = preferencesRepository.relayUseTlsFlow.first()
+                    val relayPairingCode = peer.pairingToken?.takeIf { it.isNotBlank() }
+                        ?: peer.hostAddress.takeIf { it.isNotBlank() }
                     if (relayHost.isBlank()) {
                         lastTransportFailureReason =
                             "No remote relay host configured. Open Settings > Remote Internet Relay to enter your server host."
+                        false
+                    } else if (relayPairingCode == null) {
+                        lastTransportFailureReason =
+                            "Internet Relay requires a pairing code from the receiver."
                         false
                     } else {
                         val ok = internetRelayTransport.sendViaRelay(
                             relayHost = relayHost,
                             relayPort = relayPort,
-                            pairingCode = peer.hostAddress.ifBlank { "astron-${peer.id.take(6)}" },
+                            pairingCode = relayPairingCode,
                             manifest = manifest,
                             items = itemsWithHashes,
                             onProgress = { transferred, total, activeFileName ->
@@ -438,7 +453,10 @@ class TransferEngine(
                             },
                             isCancelled = { isCancelledFlag },
                             awaitUnpause = { awaitUnpause() },
-                            useTls = relayUseTls
+                            useTls = relayUseTls,
+                            onSecurityCodeDerived = { sas ->
+                                _currentSession.update { it?.copy(securityCode = sas) }
+                            }
                         )
                         if (!ok) {
                             val relayState = internetRelayTransport.connectionState.value
@@ -465,7 +483,10 @@ class TransferEngine(
                                 markFileVerified(fileId)
                             },
                             isCancelled = { isCancelledFlag },
-                            awaitUnpause = { awaitUnpause() }
+                            awaitUnpause = { awaitUnpause() },
+                            onSecurityCodeDerived = { _, sas ->
+                                _currentSession.update { it?.copy(securityCode = sas) }
+                            }
                         )
                     } else {
                         val btOk = sendOverBluetoothClassic(peer, itemsWithHashes, sessionId, totalBytes)
@@ -568,7 +589,10 @@ class TransferEngine(
                                     markFileVerified(fileId)
                                 },
                                 isCancelled = { isCancelledFlag },
-                                awaitUnpause = { awaitUnpause() }
+                                awaitUnpause = { awaitUnpause() },
+                                onSecurityCodeDerived = { _, sas ->
+                                    _currentSession.update { it?.copy(securityCode = sas) }
+                                }
                             )
                         } finally {
                             if (!peer.hotspotSsid.isNullOrBlank()) {
@@ -605,7 +629,10 @@ class TransferEngine(
                                     },
                                     onFileVerified = { fileId -> markFileVerified(fileId) },
                                     isCancelled = { isCancelledFlag },
-                                    awaitUnpause = { awaitUnpause() }
+                                    awaitUnpause = { awaitUnpause() },
+                                    onSecurityCodeDerived = { _, sas ->
+                                        _currentSession.update { it?.copy(securityCode = sas) }
+                                    }
                                 )
                             } finally {
                                 hotspotManager.disconnectFromHotspot()
@@ -628,7 +655,10 @@ class TransferEngine(
                                 },
                                 onFileVerified = { fileId -> markFileVerified(fileId) },
                                 isCancelled = { isCancelledFlag },
-                                awaitUnpause = { awaitUnpause() }
+                                awaitUnpause = { awaitUnpause() },
+                                onSecurityCodeDerived = { _, sas ->
+                                    _currentSession.update { it?.copy(securityCode = sas) }
+                                }
                             )
                         }
                     }
@@ -652,7 +682,10 @@ class TransferEngine(
                                 },
                                 onFileVerified = { fileId -> markFileVerified(fileId) },
                                 isCancelled = { isCancelledFlag },
-                                awaitUnpause = { awaitUnpause() }
+                                awaitUnpause = { awaitUnpause() },
+                                onSecurityCodeDerived = { _, sas ->
+                                    _currentSession.update { it?.copy(securityCode = sas) }
+                                }
                             )
                         } finally {
                             wifiAwareTransport.releaseDataPath()
@@ -674,7 +707,10 @@ class TransferEngine(
                             markFileVerified(fileId)
                         },
                         isCancelled = { isCancelledFlag },
-                        awaitUnpause = { awaitUnpause() }
+                        awaitUnpause = { awaitUnpause() },
+                        onSecurityCodeDerived = { _, sas ->
+                            _currentSession.update { it?.copy(securityCode = sas) }
+                        }
                     )
                 }
             }
@@ -755,10 +791,19 @@ class TransferEngine(
         }
     }
 
+    private fun resolveItemNameAtOffset(items: List<TransferItem>, offset: Long): String? {
+        var cumulative = 0L
+        for (item in items) {
+            cumulative += item.size
+            if (offset <= cumulative) return item.name
+        }
+        return items.lastOrNull()?.name
+    }
+
     private suspend fun sendOverBluetoothClassic(
         peer: PeerDevice,
         items: List<TransferItem>,
-        sessionId: String,
+        @Suppress("UNUSED_PARAMETER") sessionId: String,
         totalBytes: Long
     ): Boolean {
         val targetDevice = bluetoothTransport.getPairedDevices().find { it.address.equals(peer.hostAddress, ignoreCase = true) }
@@ -773,45 +818,42 @@ class TransferEngine(
             lastTransportFailureReason = "Failed to open Bluetooth RFCOMM socket with '${peer.name}'."
             return false
         }
-        var allOk = true
-        var totalBytesSent = 0L
-        for (item in items) {
-            if (isCancelledFlag) break
-            val stream = try {
-                val uri = item.uri ?: item.uriString.toUri()
-                storageManager.openInputStreamAtOffset(uri, 0L)
-            } catch (_: Exception) {
-                item.realFilePath?.let { File(it).takeIf { f -> f.exists() }?.inputStream() }
-            }
 
-            if (stream == null) {
-                lastTransportFailureReason = "Unable to read ${item.name} for Bluetooth send."
-                allOk = false
-                continue
-            }
-            val ok = stream.use { inStream ->
-                bluetoothTransport.sendStream(
-                    socket = socket,
-                    data = inStream,
-                    totalBytes = item.size,
-                    sessionToken = sessionId,
-                    fileName = item.name,
-                    onProgress = { bytes ->
-                        updateThroughputAndProgress(totalBytesSent + bytes, totalBytes, item.name, peer.name)
-                    },
-                    isActive = { !isCancelledFlag }
-                )
-            }
-            totalBytesSent += item.size
-            if (ok) {
-                markFileVerified(item.id, item.size)
-            } else {
-                allOk = false
-                lastTransportFailureReason = "Bluetooth RFCOMM stream interrupted while sending ${item.name}."
+        val entries = items.map { item ->
+            Triple<String, Long, () -> java.io.InputStream?>(item.name, item.size) {
+                try {
+                    val uri = item.uri ?: item.uriString.toUri()
+                    storageManager.openInputStreamAtOffset(uri, 0L)
+                } catch (_: Exception) {
+                    item.realFilePath?.let { File(it).takeIf { f -> f.exists() }?.inputStream() }
+                }
             }
         }
-        bluetoothTransport.disconnect()
-        return allOk
+
+        return try {
+            val ok = bluetoothTransport.sendBatchPair(
+                outRaw = socket.outputStream,
+                inRaw = socket.inputStream,
+                entries = entries,
+                onProgress = { cumulativeSent ->
+                    val currentName = resolveItemNameAtOffset(items, cumulativeSent) ?: peer.name
+                    updateThroughputAndProgress(cumulativeSent, totalBytes, currentName, peer.name)
+                },
+                onFileSent = { idx ->
+                    items.getOrNull(idx)?.let { item ->
+                        markFileVerified(item.id, item.size)
+                    }
+                },
+                isActive = { !isCancelledFlag }
+            )
+            if (!ok && !isCancelledFlag) {
+                lastTransportFailureReason = "Bluetooth RFCOMM batch stream interrupted."
+            }
+            ok
+        } finally {
+            try { socket.close() } catch (_: Exception) {}
+            bluetoothTransport.disconnect()
+        }
     }
 
     private fun markFileVerified(fileId: String, verifiedBytes: Long = 0L) {
@@ -875,30 +917,43 @@ class TransferEngine(
                             try {
                                 var currentFileName = "Bluetooth File"
                                 var expectedTotal = 0L
-                                val receiveResult = bluetoothTransport.receiveStreamToFile(
-                                    socket = socket,
+                                val receiveResults = bluetoothTransport.receiveBatchToFilePair(
+                                    inRaw = socket.inputStream,
+                                    outRaw = socket.outputStream,
                                     storageManager = storageManager,
-                                    sessionTokenFallback = "astron-bt",
                                     onFileHeaderReceived = { fname, total ->
                                         currentFileName = fname
                                         expectedTotal = total
                                         updateThroughputAndProgress(0L, total, fname, "Bluetooth Peer")
                                     },
                                     onProgress = { transferred ->
-                                        updateThroughputAndProgress(transferred, expectedTotal, currentFileName, "Bluetooth Peer")
+                                        updateThroughputAndProgress(
+                                            transferred,
+                                            expectedTotal.coerceAtLeast(transferred),
+                                            currentFileName,
+                                            "Bluetooth Peer"
+                                        )
                                     },
                                     isActive = { !isCancelledFlag }
                                 )
-                                if (receiveResult != null) {
-                                    soundFeedbackManager.playTransferSuccess()
-                                    historyRepository.recordTransfer(
-                                        fileName = receiveResult.fileName,
-                                        fileSize = receiveResult.bytesReceived,
-                                        peerName = "Bluetooth Peer",
-                                        direction = TransferDirection.RECEIVE,
-                                        transportType = TransportType.BLUETOOTH,
-                                        success = true
-                                    )
+                                if (receiveResults.isNotEmpty()) {
+                                    val soundEnabled = preferencesRepository.soundEnabledFlow.first()
+                                    soundFeedbackManager.playTransferComplete(soundEnabled)
+                                    receiveResults.forEach { receiveResult ->
+                                        historyRepository.addRecord(
+                                            TransferHistoryRecord(
+                                                id = UUID.randomUUID().toString(),
+                                                peerName = "Bluetooth Peer",
+                                                direction = TransferDirection.RECEIVE,
+                                                fileCount = 1,
+                                                totalBytes = receiveResult.bytesReceived,
+                                                timestamp = System.currentTimeMillis(),
+                                                durationMs = 0L,
+                                                status = if (receiveResult.verified) "Completed" else "Unverified",
+                                                transportType = TransportType.BLUETOOTH
+                                            )
+                                        )
+                                    }
                                 }
                             } catch (ce: CancellationException) {
                                 throw ce
@@ -915,21 +970,38 @@ class TransferEngine(
                 launch(Dispatchers.IO) {
                     multicastGroupManager.startGroupReceiver(
                         onManifestReceived = { manifest ->
+                            val mappedItems = manifest.items.map {
+                                TransferItem(
+                                    id = it.id,
+                                    name = it.name,
+                                    size = it.size,
+                                    mimeType = it.mimeType,
+                                    checksumSha256 = it.checksumSha256,
+                                    relativePath = it.relativePath
+                                )
+                            }
                             _currentSession.update { current ->
                                 current?.copy(
+                                    sessionId = manifest.sessionId,
                                     manifest = manifest,
                                     totalBytes = manifest.totalBytes,
-                                    items = manifest.items.map {
-                                        TransferItem(
-                                            id = it.id,
-                                            name = it.name,
-                                            size = it.size,
-                                            mimeType = it.mimeType,
-                                            checksumSha256 = it.checksumSha256,
-                                            relativePath = it.relativePath
-                                        )
-                                    },
+                                    items = mappedItems,
                                     state = SessionState.TRANSFERRING
+                                )
+                            }
+                            scope.launch(Dispatchers.IO) {
+                                persistenceManager?.saveSessionStart(
+                                    sessionId = manifest.sessionId,
+                                    direction = TransferDirection.RECEIVE,
+                                    peer = PeerDevice(
+                                        id = manifest.senderDeviceId,
+                                        name = manifest.senderDeviceName,
+                                        hostAddress = "",
+                                        port = 52737,
+                                        transportType = TransportType.MULTICAST_GROUP
+                                    ),
+                                    manifest = manifest,
+                                    items = mappedItems
                                 )
                             }
                         },
@@ -997,20 +1069,27 @@ class TransferEngine(
                 lanTransport.startReceiverServer(
                     priority = priority,
                     onIncomingRequest = { manifest ->
+                        val mappedItems = manifest.items.map {
+                            TransferItem(
+                                id = it.id,
+                                name = it.name,
+                                size = it.size,
+                                mimeType = it.mimeType,
+                                checksumSha256 = it.checksumSha256,
+                                relativePath = it.relativePath
+                            )
+                        }
                         _currentSession.update { current ->
                             current?.copy(
+                                sessionId = manifest.sessionId,
                                 manifest = manifest,
                                 totalBytes = manifest.totalBytes,
-                                items = manifest.items.map {
-                                    TransferItem(
-                                        id = it.id,
-                                        name = it.name,
-                                        size = it.size,
-                                        mimeType = it.mimeType,
-                                        checksumSha256 = it.checksumSha256,
-                                        relativePath = it.relativePath
-                                    )
-                                },
+                                transferredBytes = 0L,
+                                verifiedFilesCount = 0,
+                                speedBytesPerSec = 0L,
+                                etaSeconds = 0L,
+                                errorMessage = null,
+                                items = mappedItems,
                                 state = SessionState.WAITING_APPROVAL
                             )
                         }
@@ -1045,6 +1124,19 @@ class TransferEngine(
 
                         if (approved) {
                             resetSpeedTracking()
+                            persistenceManager?.saveSessionStart(
+                                sessionId = manifest.sessionId,
+                                direction = TransferDirection.RECEIVE,
+                                peer = PeerDevice(
+                                    id = manifest.senderDeviceId,
+                                    name = manifest.senderDeviceName,
+                                    hostAddress = "",
+                                    port = 52737,
+                                    transportType = TransportType.LOCAL_WIFI
+                                ),
+                                manifest = manifest,
+                                items = mappedItems
+                            )
                             _currentSession.update { it?.copy(state = SessionState.TRANSFERRING, errorMessage = null) }
                             TransferForegroundService.start(context, manifest.senderDeviceName)
                             soundFeedbackManager.playTransferStart(soundEnabled)
@@ -1154,7 +1246,10 @@ class TransferEngine(
                         }
                     },
                     isCancelled = { isCancelledFlag },
-                    awaitUnpause = { awaitUnpause() }
+                    awaitUnpause = { awaitUnpause() },
+                    onSecurityCodeDerived = { _, sas ->
+                        _currentSession.update { it?.copy(securityCode = sas) }
+                    }
                 )
             }
         }
@@ -1314,7 +1409,7 @@ class TransferEngine(
             id = sessionEntity.peerId,
             name = sessionEntity.peerName,
             hostAddress = sessionEntity.peerAddress,
-            port = 52737,
+            port = sessionEntity.peerPort,
             transportType = sessionEntity.transportType
         )
 

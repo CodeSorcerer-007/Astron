@@ -47,7 +47,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,11 +59,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.astron.app.R
 import com.astron.app.core.model.SessionState
 import com.astron.app.core.util.HapticFeedbackManager
 import com.astron.app.core.util.NetworkUtils
@@ -88,9 +91,9 @@ fun TransferScreen(
     onDismiss: () -> Unit,
     viewModel: TransferViewModel = hiltViewModel()
 ) {
-    val currentSession by viewModel.session.collectAsState()
-    val isPaused by viewModel.isPaused.collectAsState()
-    val hapticsEnabled by viewModel.hapticsEnabled.collectAsState()
+    val currentSession by viewModel.session.collectAsStateWithLifecycle()
+    val isPaused by viewModel.isPaused.collectAsStateWithLifecycle()
+    val hapticsEnabled by viewModel.hapticsEnabled.collectAsStateWithLifecycle()
 
     TransferContent(
         currentSession = currentSession,
@@ -203,7 +206,7 @@ fun TransferContent(
                             )
                         ) {
                             Text(
-                                text = if (isCompleted) "Done" else "Dismiss",
+                                text = stringResource(if (isCompleted) R.string.btn_done else R.string.btn_dismiss),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp
                             )
@@ -227,11 +230,11 @@ fun TransferContent(
                             ) {
                                 Icon(
                                     imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                                    contentDescription = if (isPaused) "Resume" else "Pause",
+                                    contentDescription = stringResource(if (isPaused) R.string.btn_resume else R.string.btn_pause),
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(if (isPaused) "Resume" else "Pause", fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(if (isPaused) R.string.btn_resume else R.string.btn_pause), fontWeight = FontWeight.SemiBold)
                             }
 
                             Button(
@@ -249,7 +252,7 @@ fun TransferContent(
                                     contentColor = ErrorAccent
                                 )
                             ) {
-                                Text("Cancel", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.btn_cancel), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -297,12 +300,12 @@ fun TransferContent(
             ) {
                 Text(
                     text = when {
-                        isCompleted -> "COMPLETED"
-                        isFailed -> "FAILED"
-                        isCancelled -> "CANCELLED"
-                        isPaused -> "PAUSED"
-                        state == SessionState.TRANSFERRING -> "TRANSFERRING"
-                        state == SessionState.VERIFYING -> "VERIFYING INTEGRITY"
+                        isCompleted -> stringResource(R.string.transfer_status_completed)
+                        isFailed -> stringResource(R.string.transfer_status_failed)
+                        isCancelled -> stringResource(R.string.transfer_status_cancelled)
+                        isPaused -> stringResource(R.string.transfer_status_paused)
+                        state == SessionState.TRANSFERRING -> stringResource(R.string.transfer_status_transferring)
+                        state == SessionState.VERIFYING -> stringResource(R.string.transfer_status_verifying)
                         else -> state.name
                     },
                     color = when {
@@ -330,7 +333,7 @@ fun TransferContent(
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
-                    contentDescription = if (isTerminal) "Close" else "Cancel Transfer",
+                    contentDescription = stringResource(if (isTerminal) R.string.btn_close else R.string.transfer_cancel_desc),
                     tint = TextSecondary
                 )
             }
@@ -362,13 +365,33 @@ fun TransferContent(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = currentSession?.peer?.name ?: currentSession?.manifest?.senderDeviceName ?: "Nearby Device",
+                text = currentSession?.peer?.name ?: currentSession?.manifest?.senderDeviceName ?: stringResource(R.string.transfer_nearby_device),
                 color = TextPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+
+        val sasCode = currentSession?.securityCode
+        if (!sasCode.isNullOrBlank() && !isTerminal) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(VerifiedAccent.copy(alpha = 0.12f))
+                    .border(1.dp, VerifiedAccent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.security_code_label, sasCode),
+                    color = VerifiedAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -392,7 +415,7 @@ fun TransferContent(
         AnimatedVisibility(visible = !isTerminal) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = if (isPaused) "Transfer Paused • Tap Resume to continue" else NetworkUtils.formatEta(eta),
+                    text = if (isPaused) stringResource(R.string.transfer_paused_banner) else NetworkUtils.formatEta(eta),
                     color = if (isPaused) WarningAccent else TextSecondary,
                     fontSize = 13.sp,
                     fontWeight = if (isPaused) FontWeight.SemiBold else FontWeight.Medium

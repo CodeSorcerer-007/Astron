@@ -12,10 +12,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.astron.app.data.PreferencesRepository
 import com.astron.app.ui.navigation.MainNavigation
 import com.astron.app.ui.theme.AstronTheme
@@ -55,9 +56,11 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val isDark by preferencesRepository.darkModeFlow.collectAsState(initial = false)
-            val isHapticOn by preferencesRepository.hapticsEnabledFlow.collectAsState(initial = true)
-            hapticManager.isEnabled = isHapticOn
+            val isDark by preferencesRepository.darkModeFlow.collectAsStateWithLifecycle(initialValue = false)
+            val isHapticOn by preferencesRepository.hapticsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+            LaunchedEffect(isHapticOn) {
+                hapticManager.isEnabled = isHapticOn
+            }
 
             androidx.compose.runtime.CompositionLocalProvider(
                 com.astron.app.core.util.LocalHapticEngine provides hapticManager

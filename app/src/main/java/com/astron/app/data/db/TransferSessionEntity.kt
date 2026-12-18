@@ -19,6 +19,7 @@ data class TransferSessionEntity(
     val peerId: String,
     val peerName: String,
     val peerAddress: String,
+    val peerPort: Int = 52737,
     val transportType: TransportType,
     val totalBytes: Long,
     val transferredBytes: Long,

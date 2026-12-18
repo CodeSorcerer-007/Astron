@@ -29,10 +29,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.astron.app.R
 import com.astron.app.core.util.AppFileManager
 import com.astron.app.core.util.NetworkUtils
 import com.astron.app.ui.theme.BorderLight
@@ -63,7 +65,7 @@ fun LatestFileCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "LATEST RECEIVED FILE",
+                    text = stringResource(R.string.home_latest_received),
                     color = CosmicCyan,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -126,12 +128,12 @@ fun LatestFileCard(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = "Open",
+                        contentDescription = stringResource(R.string.btn_open),
                         modifier = Modifier.size(16.dp),
                         tint = Color.White
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(stringResource(R.string.btn_open), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
 
                 OutlinedButton(
@@ -144,12 +146,12 @@ fun LatestFileCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Share,
-                        contentDescription = "Share",
+                        contentDescription = stringResource(R.string.btn_share),
                         modifier = Modifier.size(16.dp),
                         tint = TextPrimary
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(stringResource(R.string.btn_share), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             }
         }

@@ -6,8 +6,11 @@ import com.astron.app.core.model.TransferPriority
 import com.astron.app.core.util.NetworkUtils
 import com.astron.app.data.PreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -79,6 +82,19 @@ class SettingsViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = true
         )
+
+    private val _localIpAddress = MutableStateFlow<String?>(null)
+    val localIpAddress: StateFlow<String?> = _localIpAddress.asStateFlow()
+
+    init {
+        refreshLocalIp()
+    }
+
+    fun refreshLocalIp() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _localIpAddress.value = NetworkUtils.getLocalIpAddress()
+        }
+    }
 
     fun updateDeviceName(name: String) {
         viewModelScope.launch {

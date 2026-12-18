@@ -100,7 +100,7 @@ Astron dynamically calibrates chunk payload sizes based on live round-trip laten
 - **RTT < 200ms (Jittery / Congested Wi-Fi)**: 64 KB chunks.
 - **RTT >= 200ms / High Jitter**: 32 KB chunks with socket backpressure back-off.
 
-When all file bytes are streamed into `<target>.astron_tmp`, the receiver verifies the calculated SHA-256 hash against the manifest. Only verified transfers are atomically promoted to `Downloads/Astron/`; checksum mismatches delete the `.astron_tmp` staging file cleanly. On `OP_FILE_RESUME` (`0x09`), negative or out-of-range offsets (`resumeOffset < 0 || resumeOffset > fileSize`) are rejected.
+When all file bytes are streamed into `<target>.astron_tmp`, the receiver verifies the calculated SHA-256 hash against the manifest (failing closed and deleting `<target>.astron_tmp` if the manifest digest is blank or mismatches). Only verified transfers are atomically promoted to `Downloads/Astron/`. Both sides derive the same 6-digit SAS code (`CryptoManager.computeSessionSas`) from the ECDH session key and `sessionId` for optional visual verification. On `OP_FILE_RESUME` (`0x09`), negative or out-of-range offsets (`resumeOffset < 0 || resumeOffset > fileSize`) are rejected.
 
 ---
 
@@ -119,10 +119,10 @@ When operating in locations without an external Wi-Fi router (outdoors, flights,
 
 Web Drop allows any modern browser on iOS, macOS, Windows, Linux, or Android to transfer files without installing an app.
 
-- **Port**: `8080` (configurable; server logs display URL only without exposing `?token=`)
+- **Port**: `8080` (with automatic bind fallback across `8080`–`8095`; server logs display port only without exposing `?token=`)
 - **Authentication & CORS**: Requests other than `/logo.png` and `/favicon.ico` validate the 32-char session token via query (`?token=`), header (`X-Session-Token`), or cookie (`astron_token`) using constant-time comparison (`403 Forbidden` interactive PIN prompt when absent). `Access-Control-Allow-Origin` reflects only loopback or the device's active local IPv4 origin.
 - **Endpoints**:
-  - `GET /`: Serves the embedded dark-mode HTML5/CSS3/JS Web Drop client with dynamic `window.crypto.subtle` capability detection (`Token-Authenticated LAN Stream` on plain HTTP vs `Client AES-GCM Ready (< 50 MB)` on Secure Contexts).
+  - `GET /`: Serves the embedded dark-mode HTML5/CSS3/JS Web Drop client with dynamic `window.crypto.subtle` capability detection (`Token-Authenticated LAN Stream` on plain HTTP vs `Client AES-GCM Ready (< 50 MB)` on Secure Contexts) and explicit HTTP `2xx` verification in the XHR uploader.
   - `GET /logo.png`: Serves `res/drawable-nodpi/astron_logo.png` cleanly without DPI scaling.
   - `GET /api/status` & `GET /api/info`: Return serialized JSON (`{"deviceName":"...","filesCount":N}`) via `kotlinx.serialization`.
   - `GET /download/{fileId}`: Streams requested shared file with `Content-Disposition: attachment`.
@@ -227,13 +227,14 @@ For broadcasting the exact same batch of files to 5–50 devices simultaneously 
 - **Lock Management**: Holds Android `WifiManager.MulticastLock` with power optimization.
 
 ### 8.1 Wire Opcodes & Security
-- `0x01` (`OP_ANNOUNCE`): Manifest announcement with JSON payload and SHA-256 digests.
+- `0x01` (`OP_ANNOUNCE`): Minimal session header (`sessionId`, `senderDeviceName`, sender P-256 public key — zero plaintext filenames or secrets).
+- `0x07` (`OP_PEER_READY`): Receiver join acknowledgment carrying receiver ephemeral P-256 public key.
+- `0x08` (`OP_GROUP_KEY`): Sender unicasts AES-GCM wrapped CSPRNG 256-bit `groupSecret` + `TransferManifest` to each joined peer via pairwise ECDH.
 - `0x02` (`OP_CHUNK`): AES-256-GCM encrypted file payload slice with item ID, sequence index, and CRC32.
-- `0x03` (`OP_PARITY`): AES-256-GCM encrypted XOR parity packet covering the preceding 4 chunks.
+- `0x03` (`OP_PARITY`): AES-256-GCM encrypted XOR parity packet covering the preceding 4 data chunks (never plaintext).
 - `0x04` (`OP_ACK_REQ`): Sender synchronization barrier.
 - `0x05` (`OP_NACK`): Receiver selective repeat request (backed by bounded 256-chunk sender LRU cache).
-- `0x06` (`OP_COMPLETE`): Stream termination and final SHA-256 verification.
-- `0x07` (`OP_PEER_READY`): Receiver join acknowledgment so zero-receiver broadcasts fail instead of completing silently.
+- `0x06` (`OP_COMPLETE`): Stream termination, triggering mandatory constant-time SHA-256 verification before promoting `.astron_tmp` staging files.
 
 ### 8.2 XOR Parity Reconstruction Mechanism
 Astron bundles every 4 data chunks (`C0`, `C1`, `C2`, `C3`) with 1 parity chunk (`P = C0 ^ C1 ^ C2 ^ C3`).
@@ -282,4 +283,22 @@ For zero-tap pairing between Android 10–16 devices held back-to-back (replaces
   2. `WIFI_DIRECT` (if Wi-Fi Direct P2P radio is active).
   3. `HOTSPOT` (if receiver is advertising autonomous SoftAP credentials).
   4. `BLUETOOTH` (universal offline fallback when Wi-Fi radios are unavailable).
+
+---
+
+## 11. Internet Relay Protocol (OkHttp WebSocket + ECDH)
+
+Used only when the user configures a custom relay server in Settings:
+- **Transport**: OkHttp RFC 6455 WebSocket (`wss://` required for all non-loopback hosts; `ws://` permitted only for loopback hosts `127.0.0.1`, `localhost`, `::1`).
+- **Room Isolation**: `JOIN` control frames send a pseudonymous room ID `SHA-256("Astron-Relay-Room-v2:" + pairingCode)[0..32]` so the relay server never learns the pairing secret.
+- **Key Agreement**: After `PEER_CONNECTED`, sender and receiver exchange ephemeral NIST P-256 public keys (`ECDH_KEY`) and derive the AES-256-GCM key via HKDF-SHA256 salted with the raw `pairingCode` (also computing a 6-digit SAS code for UI confirmation).
+- **Framing & Verification**: Control frames (`MANIFEST`, `FILE_START`, `FILE_END`, `COMPLETE`, `CANCEL`) are sent as text; file chunks are sent as AES-256-GCM binary frames. Receivers write into `.astron_tmp`, enforce non-blank constant-time SHA-256 verification per file, and abort cleanly without `COMPLETE` on mid-transfer cancellation.
+
+---
+
+## 12. Bluetooth Classic RFCOMM v2 Protocol
+
+Used for zero-Wi-Fi fallback transfers over paired RFCOMM sockets:
+- **Handshake (`PROTOCOL_VERSION = 2`)**: Exchanges 4-byte protocol version followed by ephemeral P-256 public keys (`Int32` length + DER key) and 16-byte session salt. No static secrets or pairing tokens cross the wire.
+- **Framing (`sendBatchPair` / `receiveBatchToFilePair`)**: Sends `Int32 fileCount`, then per file sends UTF-8 filename, `Int64 size`, 2 KB AES-256-GCM encrypted payload chunks (`-1` clean EOF, `-2` abort), and a final encrypted UTF-8 SHA-256 trailer verified before committing `.astron_tmp` staging files.
 

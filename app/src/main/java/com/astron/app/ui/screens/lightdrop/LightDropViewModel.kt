@@ -1,13 +1,14 @@
 package com.astron.app.ui.screens.lightdrop
 
-import android.graphics.Bitmap
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.astron.app.core.model.TransferItem
+import com.astron.app.core.security.CryptoManager
 import com.astron.app.core.storage.StorageManager
+import com.astron.app.core.util.AstronLog
 import com.astron.app.transport.lightdrop.LightDropManager
 import com.astron.app.transport.lightdrop.OpticalDensity
 import com.astron.app.transport.lightdrop.OpticalFrame
@@ -20,7 +21,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
@@ -52,6 +55,9 @@ class LightDropViewModel @Inject constructor(
     private val _activeFileName = MutableStateFlow<String?>("Air-Gapped Zero-Radio Demo.txt")
     val activeFileName: StateFlow<String?> = _activeFileName.asStateFlow()
 
+    private val _transmitError = MutableStateFlow<String?>(null)
+    val transmitError: StateFlow<String?> = _transmitError.asStateFlow()
+
     private val _isTransmitting = MutableStateFlow(false)
     val isTransmitting: StateFlow<Boolean> = _isTransmitting.asStateFlow()
 
@@ -73,6 +79,9 @@ class LightDropViewModel @Inject constructor(
     private var currentActiveFile: File? = null
     private var currentActiveItem: TransferItem? = null
     private var transmitJob: Job? = null
+    private var prepareJob: Job? = null
+    private var assembleJob: Job? = null
+    private var activeRxSessionId: Int? = null
 
     init {
         prepareDemoData()
@@ -102,59 +111,90 @@ class LightDropViewModel @Inject constructor(
     fun prepareDemoData() {
         currentActiveFile = null
         currentActiveItem = null
+        _transmitError.value = null
         _activeFileName.value = "Air-Gapped Zero-Radio Demo.txt"
-        val demoPayload = "Astron Optical LightDrop — Ultra-secure air-gapped zero-radio transfer protocol. SHA-256 verified.".toByteArray()
-        val generatedFrames = lightDropManager.encodeBytesToFrames(demoPayload, density = _density.value, fileName = "demo.txt")
-        _frames.value = generatedFrames
-        _currentFrameIndex.value = 0
-        if (generatedFrames.isNotEmpty()) {
-            _currentFrameBitmap.value = lightDropManager.renderFrameBitmap(generatedFrames[0])
+        prepareJob?.cancel()
+        prepareJob = viewModelScope.launch {
+            val (generatedFrames, firstBitmap) = withContext(Dispatchers.Default) {
+                val demoPayload = "Astron Optical LightDrop — Ultra-secure air-gapped zero-radio transfer protocol. SHA-256 verified.".toByteArray()
+                val generated = lightDropManager.encodeBytesToFrames(demoPayload, density = _density.value, fileName = "demo.txt")
+                val bmp = generated.firstOrNull()?.let { lightDropManager.renderFrameBitmap(it) }
+                generated to bmp
+            }
+            _frames.value = generatedFrames
+            _currentFrameIndex.value = 0
+            _currentFrameBitmap.value = firstBitmap
         }
     }
 
     fun prepareFile(file: File) {
-        try {
-            currentActiveFile = file
-            currentActiveItem = null
-            _activeFileName.value = file.name
-            val generatedFrames = lightDropManager.encodeFileToFrames(file, density = _density.value, fileName = file.name)
-            _frames.value = generatedFrames
-            _currentFrameIndex.value = 0
-            if (generatedFrames.isNotEmpty()) {
-                _currentFrameBitmap.value = lightDropManager.renderFrameBitmap(generatedFrames[0])
+        currentActiveFile = file
+        currentActiveItem = null
+        _transmitError.value = null
+        _activeFileName.value = file.name
+        prepareJob?.cancel()
+        prepareJob = viewModelScope.launch {
+            try {
+                val (generatedFrames, firstBitmap) = withContext(Dispatchers.IO) {
+                    val generated = lightDropManager.encodeFileToFrames(file, density = _density.value, fileName = file.name)
+                    val bmp = generated.firstOrNull()?.let {
+                        withContext(Dispatchers.Default) { lightDropManager.renderFrameBitmap(it) }
+                    }
+                    generated to bmp
+                }
+                _frames.value = generatedFrames
+                _currentFrameIndex.value = 0
+                _currentFrameBitmap.value = firstBitmap
+            } catch (t: Throwable) {
+                AstronLog.e("LightDropVM", "Error preparing optical file", t)
+                _frames.value = emptyList()
+                _currentFrameBitmap.value = null
+                _transmitError.value = t.message ?: "Unable to prepare file for Light Drop"
             }
-        } catch (e: Exception) {
-            Log.e("LightDropVM", "Error preparing file: ${e.message}")
         }
     }
 
     fun prepareTransferItem(item: TransferItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                currentActiveItem = item
-                currentActiveFile = item.realFilePath?.let { File(it) }
-                _activeFileName.value = item.name
-                val stream = try {
-                    if (item.uri != null) {
-                        context.contentResolver.openInputStream(item.uri!!)
-                    } else if (item.realFilePath != null) {
-                        File(item.realFilePath!!).inputStream()
-                    } else null
-                } catch (_: Throwable) { null }
+        currentActiveItem = item
+        currentActiveFile = item.realFilePath?.let { File(it) }
+        _transmitError.value = null
+        _activeFileName.value = item.name
+        prepareJob?.cancel()
 
-                val bytes = stream?.use { it.readBytes() } ?: item.name.toByteArray(Charsets.UTF_8)
-                val generated = lightDropManager.encodeBytesToFrames(
-                    bytes = bytes,
-                    density = _density.value,
-                    fileName = item.name
-                )
+        if (item.size > LightDropManager.MAX_OPTICAL_FILE_SIZE) {
+            _frames.value = emptyList()
+            _currentFrameBitmap.value = null
+            _transmitError.value = "File exceeds the 5 MB Light Drop optical transfer limit"
+            return
+        }
+
+        prepareJob = viewModelScope.launch {
+            try {
+                val (generated, firstBitmap) = withContext(Dispatchers.IO) {
+                    val stream = when {
+                        item.uri != null -> context.contentResolver.openInputStream(item.uri!!)
+                        item.realFilePath != null -> File(item.realFilePath!!).takeIf { it.exists() }?.inputStream()
+                        else -> null
+                    } ?: throw IllegalStateException("Unable to open ${item.name}")
+
+                    val encoded = lightDropManager.encodeStreamToFrames(
+                        inputStream = stream,
+                        density = _density.value,
+                        fileName = item.name
+                    )
+                    val bmp = encoded.firstOrNull()?.let {
+                        withContext(Dispatchers.Default) { lightDropManager.renderFrameBitmap(it) }
+                    }
+                    encoded to bmp
+                }
                 _frames.value = generated
                 _currentFrameIndex.value = 0
-                if (generated.isNotEmpty()) {
-                    _currentFrameBitmap.value = lightDropManager.renderFrameBitmap(generated[0])
-                }
+                _currentFrameBitmap.value = firstBitmap
             } catch (t: Throwable) {
-                Log.e("LightDropVM", "Error preparing transfer item", t)
+                AstronLog.e("LightDropVM", "Error preparing transfer item", t)
+                _frames.value = emptyList()
+                _currentFrameBitmap.value = null
+                _transmitError.value = t.message ?: "Unable to prepare item for Light Drop"
             }
         }
     }
@@ -166,25 +206,36 @@ class LightDropViewModel @Inject constructor(
     }
 
     fun preparePickedUri(uri: Uri) {
-        try {
-            val item = storageManager.queryTransferItem(uri)
-            prepareTransferItem(item)
-        } catch (t: Throwable) {
-            Log.e("LightDropVM", "Error preparing picked uri", t)
+        viewModelScope.launch {
+            try {
+                val item = withContext(Dispatchers.IO) { storageManager.queryTransferItem(uri) }
+                prepareTransferItem(item)
+            } catch (t: Throwable) {
+                AstronLog.e("LightDropVM", "Error preparing picked uri", t)
+                _transmitError.value = t.message ?: "Unable to inspect selected file"
+            }
         }
     }
 
     fun startTransmission() {
-        if (_frames.value.isEmpty()) prepareDemoData()
+        if (_frames.value.isEmpty() && _transmitError.value == null) prepareDemoData()
         _isTransmitting.value = true
         transmitJob?.cancel()
         transmitJob = viewModelScope.launch {
-            while (_isTransmitting.value && _frames.value.isNotEmpty()) {
+            while (isActive && _isTransmitting.value) {
+                val currentFrames = _frames.value
+                if (currentFrames.isEmpty()) {
+                    delay(100L)
+                    continue
+                }
                 val delayMs = (1000f / _fps.value).toLong().coerceIn(10L, 500L)
                 delay(delayMs)
-                val nextIdx = (_currentFrameIndex.value + 1) % _frames.value.size
+                val nextIdx = (_currentFrameIndex.value + 1) % currentFrames.size
+                val rendered = withContext(Dispatchers.Default) {
+                    lightDropManager.renderFrameBitmap(currentFrames[nextIdx])
+                }
                 _currentFrameIndex.value = nextIdx
-                _currentFrameBitmap.value = lightDropManager.renderFrameBitmap(_frames.value[nextIdx])
+                _currentFrameBitmap.value = rendered
             }
         }
     }
@@ -195,15 +246,26 @@ class LightDropViewModel @Inject constructor(
     }
 
     fun onFrameScanned(rawString: String) {
+        if (_completedFile.value != null || assembleJob?.isActive == true) return
         val frame = lightDropManager.parseFrame(rawString) ?: return
-        _totalFramesExpected.value = frame.totalFrames
+        if (frame.totalFrames <= 0 || frame.frameIndex !in 0 until frame.totalFrames) return
+
+        val lockedSession = activeRxSessionId
+        if (lockedSession == null) {
+            activeRxSessionId = frame.sessionId
+            _totalFramesExpected.value = frame.totalFrames
+        } else if (frame.sessionId != lockedSession || frame.totalFrames != _totalFramesExpected.value) {
+            return
+        }
+
+        val expectedTotal = _totalFramesExpected.value
         _receivedFrames.update { current ->
             if (current.containsKey(frame.frameIndex)) current
             else current + (frame.frameIndex to frame)
         }
 
-        if (_receivedFrames.value.size >= frame.totalFrames && _completedFile.value == null) {
-            assembleReceivedFile()
+        if (expectedTotal > 0 && _receivedFrames.value.size == expectedTotal && _completedFile.value == null) {
+            assembleReceivedFile(expectedTotal)
         }
     }
 
@@ -214,41 +276,66 @@ class LightDropViewModel @Inject constructor(
         return (0 until total).filter { !received.contains(it) }
     }
 
-    private fun assembleReceivedFile() {
-        try {
-            val sortedFrames = _receivedFrames.value.values.sortedBy { it.frameIndex }
-            val detectedName = sortedFrames.firstOrNull { !it.fileName.isNullOrBlank() }?.fileName
-                ?: "lightdrop_${System.currentTimeMillis()}.bin"
-            val expectedSha = sortedFrames.firstOrNull { !it.fileSha256.isNullOrBlank() }?.fileSha256
-            val target = storageManager.createDestinationFile(detectedName)
-            target.outputStream().use { fos ->
-                for (f in sortedFrames) {
-                    fos.write(f.payload)
+    private fun assembleReceivedFile(expectedTotal: Int) {
+        if (assembleJob?.isActive == true) return
+        val capturedFrames = _receivedFrames.value
+        assembleJob = viewModelScope.launch {
+            var stagingFile: File? = null
+            try {
+                val (verifiedFile, errorMsg) = withContext(Dispatchers.IO) {
+                    val sortedFrames = (0 until expectedTotal).map { idx ->
+                        capturedFrames[idx] ?: error("Missing frame #$idx")
+                    }
+                    val detectedName = sortedFrames.firstOrNull { !it.fileName.isNullOrBlank() }?.fileName
+                        ?: "lightdrop_${System.currentTimeMillis()}.bin"
+                    val expectedSha = sortedFrames.firstOrNull { !it.fileSha256.isNullOrBlank() }?.fileSha256
+                    val target = storageManager.createDestinationFile(detectedName)
+                    val staging = storageManager.getStagingFile(target)
+                    stagingFile = staging
+                    staging.parentFile?.mkdirs()
+                    if (staging.exists()) staging.delete()
+
+                    staging.outputStream().buffered().use { fos ->
+                        for (f in sortedFrames) {
+                            fos.write(f.payload)
+                        }
+                        fos.flush()
+                    }
+
+                    if (expectedSha.isNullOrBlank()) {
+                        staging.delete()
+                        null to "Missing SHA-256 digest in frame 0 — transfer rejected"
+                    } else {
+                        val actualSha = staging.inputStream().use { CryptoManager.computeSha256(it) }
+                        if (CryptoManager.constantTimeEquals(actualSha.lowercase(), expectedSha.lowercase())) {
+                            val committed = storageManager.commitStagingFile(staging, target)
+                            stagingFile = null
+                            committed to null
+                        } else {
+                            staging.delete()
+                            null to "SHA-256 verification failed — corrupted optical frames discarded"
+                        }
+                    }
                 }
-            }
-            if (!expectedSha.isNullOrBlank()) {
-                val actualSha = target.inputStream().use { com.astron.app.core.security.CryptoManager.computeSha256(it) }
-                if (com.astron.app.core.security.CryptoManager.constantTimeEquals(actualSha.lowercase(), expectedSha.lowercase())) {
+                if (verifiedFile != null) {
                     _isShaVerified.value = true
                     _verificationError.value = null
-                    _completedFile.value = target
+                    _completedFile.value = verifiedFile
                 } else {
-                    target.delete()
                     _isShaVerified.value = false
-                    _verificationError.value = "SHA-256 verification failed — corrupted optical frames discarded"
+                    _verificationError.value = errorMsg
                 }
-            } else {
-                _isShaVerified.value = false
-                _verificationError.value = null
-                _completedFile.value = target
+            } catch (t: Throwable) {
+                stagingFile?.delete()
+                AstronLog.e("LightDropVM", "Failed assembling optical frames", t)
+                _verificationError.value = t.message ?: "Failed assembling optical frames"
             }
-        } catch (t: Throwable) {
-            Log.e("LightDropVM", "Failed assembling optical frames", t)
-            _verificationError.value = t.message ?: "Failed assembling optical frames"
         }
     }
 
     fun resetReceiver() {
+        assembleJob?.cancel()
+        activeRxSessionId = null
         _receivedFrames.value = emptyMap()
         _totalFramesExpected.value = 0
         _completedFile.value = null
@@ -258,6 +345,8 @@ class LightDropViewModel @Inject constructor(
 
     override fun onCleared() {
         super.onCleared()
+        prepareJob?.cancel()
+        assembleJob?.cancel()
         stopTransmission()
     }
 }

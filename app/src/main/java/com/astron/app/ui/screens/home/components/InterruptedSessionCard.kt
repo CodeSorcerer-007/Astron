@@ -29,10 +29,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.astron.app.R
 import com.astron.app.core.model.TransferDirection
 import com.astron.app.data.db.TransferSessionEntity
 import com.astron.app.ui.theme.CosmicCyan
@@ -78,7 +80,7 @@ fun InterruptedSessionCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Interrupted Transfer Detected",
+                        text = stringResource(R.string.home_interrupted_title),
                         color = TextPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
@@ -89,7 +91,7 @@ fun InterruptedSessionCard(
                 IconButton(onClick = { onDismiss(session.sessionId) }) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Dismiss",
+                        contentDescription = stringResource(R.string.btn_dismiss),
                         tint = TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -128,7 +130,7 @@ fun InterruptedSessionCard(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                    Text("Resume Transfer", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(stringResource(R.string.home_interrupted_resume), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
         }

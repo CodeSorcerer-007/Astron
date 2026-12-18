@@ -58,7 +58,8 @@ data class NfcPairingPayload(
             isTrusted = true,
             signalStrength = 100,
             hotspotSsid = hotspotSsid,
-            hotspotPass = hotspotPass
+            hotspotPass = hotspotPass,
+            pairingToken = sessionToken.ifBlank { null }
         )
     }
 
@@ -77,7 +78,8 @@ data class NfcPairingPayload(
                 ip = hostIp,
                 port = port,
                 hotspotSsid = hotspotSsid,
-                hotspotPass = hotspotPass
+                hotspotPass = hotspotPass,
+                pairingToken = sessionToken.ifBlank { null }
             )
         )
         return NdefMessage(arrayOf(mimeRecord, uriFallbackRecord))

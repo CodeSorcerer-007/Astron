@@ -18,12 +18,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.astron.app.R
 import com.astron.app.core.model.TransferHistoryRecord
 import com.astron.app.core.util.NetworkUtils
 import com.astron.app.ui.theme.BorderLight
@@ -48,7 +50,7 @@ fun RecentTransfersCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Recent Transfers",
+                text = stringResource(R.string.home_recent_transfers),
                 color = TextPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold
@@ -80,7 +82,7 @@ fun RecentTransfersCard(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No recent transfers — completed transfers will appear here.",
+                    text = stringResource(R.string.home_recent_empty),
                     color = TextSecondary,
                     fontSize = 12.sp
                 )

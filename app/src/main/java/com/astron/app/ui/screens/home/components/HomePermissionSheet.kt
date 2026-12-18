@@ -28,9 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.astron.app.R
 import com.astron.app.ui.theme.CosmicCyan
 import com.astron.app.ui.theme.SurfaceHover
 import com.astron.app.ui.theme.SurfaceLight
@@ -73,14 +75,14 @@ fun HomePermissionSheet(
             }
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "Permissions Required",
+                text = stringResource(R.string.home_permissions_title),
                 color = TextPrimary,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Astron requires storage, nearby devices, camera, and notification permissions to discover peers, preview media, and transfer files seamlessly.",
+                text = stringResource(R.string.home_permissions_body),
                 color = TextSecondary,
                 fontSize = 13.sp,
                 lineHeight = 18.sp
@@ -97,7 +99,7 @@ fun HomePermissionSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = CosmicCyan),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text("Grant Permissions", color = Color.White, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.home_permissions_grant), color = Color.White, fontWeight = FontWeight.Bold)
             }
             Spacer(modifier = Modifier.height(10.dp))
             Button(
@@ -114,7 +116,7 @@ fun HomePermissionSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = SurfaceHover),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text("Open System Settings", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.home_permissions_system_settings), color = TextPrimary, fontWeight = FontWeight.SemiBold)
             }
             Spacer(modifier = Modifier.height(16.dp))
         }

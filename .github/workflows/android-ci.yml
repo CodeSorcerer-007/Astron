@@ -60,8 +60,10 @@ jobs:
           if [ -n "$ASTRON_KEYSTORE_BASE64" ]; then
             echo "$ASTRON_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/astron-release.jks"
             export ASTRON_KEYSTORE_PATH="${{ runner.temp }}/astron-release.jks"
+            ./gradlew assembleDebug assembleRelease --console=plain
+          else
+            ./gradlew assembleDebug assembleRelease -Pastron.allowUnsignedRelease=true --console=plain
           fi
-          ./gradlew assembleDebug assembleRelease --console=plain
 
       - name: Upload Test & Lint Reports
         if: always()
@@ -79,6 +81,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: astron-apks
+          if-no-files-found: ignore
           path: |
             app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/*.apk

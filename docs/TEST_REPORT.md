@@ -9,24 +9,18 @@ This report documents the verification and test validation results for **Astron 
 ### 1.1 JVM Unit & Integration Tests
 - **Test Framework**: JUnit 4 / Kotlin Coroutines Test
 - **Execution Target**: JVM Unit & Integration Tests (`.\gradlew.bat :app:testDebugUnitTest --rerun`)
-- **Total Test Suites**: 28
-- **Total Tests**: 169
-- **Passed**: 169 (100%)
+- **Total Test Suites**: 32
+- **Total Tests**: 188
+- **Passed**: 188 (100%)
 - **Failed**: 0 (0%)
 - **Skipped**: 0
 
 ### 1.2 On-Device Instrumentation & Compose UI Tests
-- **Device**: Google Pixel 3a XL (Android 12 / API 32, `1080x2160`)
-- **Execution Command**: `adb shell am instrument -w com.astron.app.test/androidx.test.runner.AndroidJUnitRunner`
-- **Instrumentation Note**: On-device tests were built with Gradle (`assembleDebugAndroidTest`) and executed directly on device via `am instrument` (`Time: 23.933s`, `OK (8 tests)`).
-- **Total Instrumentation Suites**: 2 (`AstronUiInstrumentationTest`, `AstronComponentAndStorageInstrumentedTest`)
-- **Total Tests**: 8
-- **Passed**: 8 (100%)
-- **Failed**: 0 (0%)
+- **Previous Baseline Device Run**: Google Pixel 3a XL (Android 12 / API 32, `1080x2160`) — `8` tests passed across `2` suites (`AstronUiInstrumentationTest`, `AstronComponentAndStorageInstrumentedTest`). *Note: after subsequent security, relay, and Compose lifecycle hardening edits, `compileDebugAndroidTestKotlin` compiled cleanly; on-device `am instrument` has not yet been re-run on physical hardware in this verification cycle.*
 
 ### 1.3 Android Lint & GitHub Actions CI/CD
-- **Android Lint (`.\gradlew.bat lintDebug`)**: **0 Errors**, **0 code/resource/security/permission/Compose warnings or hints** (`BUILD SUCCESSFUL`; only `36` upstream Gradle dependency version-bump notices remain).
-- **GitHub Actions (`.github/workflows/android-ci.yml`)**: Runs on every push/PR to `master` & `main` (`checkout@v7`, `setup-java@v6` Temurin 17, `setup-gradle@v6`, `upload-artifact@v7`), verifying Kotlin compilation (Debug, UnitTest, AndroidTest), `169` unit tests, `lintDebug`, and `assembleDebug assembleRelease`.
+- **Android Lint (`.\gradlew.bat lintDebug`)**: **0 Errors**, **0 non-dependency warnings/hints** (`BUILD SUCCESSFUL`; only upstream Gradle dependency version-bump notices remain).
+- **GitHub Actions (`.github/workflows/android-ci.yml`)**: Runs on every push/PR to `master` & `main` (`checkout@v7`, `setup-java@v6` Temurin 17, `setup-gradle@v6`, `upload-artifact@v7`), verifying Kotlin compilation (Debug, UnitTest, AndroidTest), `188` unit tests, `lintDebug`, and `assembleDebug assembleRelease` (passing `-Pastron.allowUnsignedRelease=true` only when `ASTRON_KEYSTORE_BASE64` is absent, while local unsigned `assembleRelease` fails fast by default).
 
 ```
 > Task :app:testDebugUnitTest
@@ -84,7 +78,18 @@ This report documents the verification and test validation results for **Astron 
 [PASSED] com.astron.app.RealTransportHardeningTest > testRealLanTransportDeletesStagingAndSkipsCommitOnShaMismatch
 [PASSED] com.astron.app.ProductionHardeningTest > testStorageManagerStagingAtomicCommitAndNegativeOffsetRejection
 [PASSED] com.astron.app.ProductionHardeningTest > testInternetRelaySchemeDecoupledFromPort443
-... (169 JVM tests across 28 suites, plus 8 on-device instrumentation tests across 2 suites)
+[PASSED] com.astron.app.InternetRelayTransportTest > testRealWebSocketRelayEcdhEndToEndEncryptedAndVerified (OkHttp WS + ECDH + SAS + SHA-256)
+[PASSED] com.astron.app.InternetRelayTransportTest > testRelayRejectsBlankShaAndMidTransferCancelDoesNotEmitComplete
+[PASSED] com.astron.app.InternetRelayTransportTest > testNonLoopbackWithoutTlsIsRejectedFailClosed
+[PASSED] com.astron.app.MulticastGroupHardeningTest > testEcdhGroupKeyWrapAndEncryptedRoundtripOverLoopback
+[PASSED] com.astron.app.MulticastGroupHardeningTest > testVerifySha256FailsClosedOnNullBlankOrWrongHash
+[PASSED] com.astron.app.BluetoothClassicHardeningTest > testEcdhHandshakeExchangesNoSecretAndVerifiesStagingSha256
+[PASSED] com.astron.app.BluetoothClassicHardeningTest > testMultiFileBatchPairSendsAndVerifiesMultipleFilesInOneHandshake
+[PASSED] com.astron.app.UsbOtgHardeningTest > testScanDoesNotFabricateInternalStorageFallbackDrive
+[PASSED] com.astron.app.TransferEngineTest > testStopPeerDiscoveryCancelsTrackedWifiDirectAndAwareJobs
+[PASSED] com.astron.app.TransferEngineTest > testInternetRelaySendWithoutPairingCodeFailsCleanly
+[PASSED] com.astron.app.TransferEngineTest > testResumeInterruptedSessionPreservesPersistedPeerPort
+... (188 JVM unit/integration tests across 32 suites passing)
 ```
 
 ---
@@ -152,10 +157,7 @@ This report documents the verification and test validation results for **Astron 
 ---
 
 ## 4. APK Packaging & Lint Verification
-- **Release APK Artifact**: `app/build/outputs/apk/release/app-release.apk` (mirrored to `apk/app-release.apk` and `apk/Astron-v1.0.0-release.apk`, `4,644,607 B` / `4.64 MB` / `4.43 MiB`, SHA-256 `A495068C53FA882078D10709EE24415B2F8EA8099F42BBAFB885806BD5B2B34A`, R8 minified & resource-shrunk)
-- **Release Runtime Check**: Verified live on Google Pixel 3a XL (`117AXS00JZG`, Android 12 / API 32): `LaunchState: COLD` in `394 ms` (`WaitTime: 400 ms`), `WebDrop` `GET /?token=...` (`HTTP 200`, `Token-Authenticated LAN Stream` badge, `logcat` token redacted) and `GET /api/info?token=...` (`HTTP 200` JSON), Hotspot runtime `GrantPermissionsActivity` prompt, LightDrop `256B` chip `0 px` overlap, and `0` crash/ANR log lines.
-- **Debug APK Artifact**: `app/build/outputs/apk/debug/app-debug.apk` (mirrored to `apk/app-debug.apk` and `apk/Astron-v1.0.0-debug.apk`, `30,851,983 B` / `30.85 MB` / `29.42 MiB`)
+- **Release Signing & Packaging Policy**: Release builds (`assembleRelease`) require signing credentials (`ASTRON_KEYSTORE_*`) and fail fast by default when absent unless `-Pastron.allowUnsignedRelease=true` is explicitly passed for CI/local verification. Both R8-minified release packaging (`assembleRelease -Pastron.allowUnsignedRelease=true`) and `assembleDebug` build cleanly (`app/build/outputs/apk/release/` and `app/build/outputs/apk/debug/`).
 - **Min SDK**: 24 (Android 7.0 Nougat)
 - **Target SDK**: 36 (Android 16 Ready)
-- **Build Status**: `BUILD SUCCESSFUL` (Exit code 0 across `assembleRelease`, `assembleDebug`, `testDebugUnitTest`, `lintDebug`, and `am instrument`)
-- **AAPT & Lint**: 0 blocking errors, 0 code/resource/permission warnings (`lintDebug` passed cleanly).
+- **Build Status**: `BUILD SUCCESSFUL` across `assembleDebug`, `assembleRelease -Pastron.allowUnsignedRelease=true`, `testDebugUnitTest` (`188` tests / `32` suites), `compileDebugAndroidTestKotlin`, and `lintDebug` (`0` errors, `0` non-dependency warnings).

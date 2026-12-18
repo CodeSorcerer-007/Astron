@@ -53,7 +53,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,14 +65,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.astron.app.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.astron.app.core.model.PeerDevice
 import com.astron.app.core.model.TransportType
 import com.astron.app.core.util.AppFileManager
@@ -120,8 +122,8 @@ fun SendScreen(
     val coroutineScope = rememberCoroutineScope()
     val accent = CosmicAccent
 
-    val selectedItems by viewModel.selectedItems.collectAsState()
-    val discoveredPeers by viewModel.discoveredPeers.collectAsState()
+    val selectedItems by viewModel.selectedItems.collectAsStateWithLifecycle()
+    val discoveredPeers by viewModel.discoveredPeers.collectAsStateWithLifecycle()
 
     var showRadarSheet by remember { mutableStateOf(false) }
     var showAppPickerSheet by remember { mutableStateOf(false) }
@@ -187,12 +189,12 @@ fun SendScreen(
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
             topBar = {
                 TopAppBar(
-                    title = { Text("Select Files & Apps", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                    title = { Text(stringResource(R.string.send_title), color = TextPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.btn_back),
                                 tint = TextPrimary
                             )
                         }
@@ -201,7 +203,7 @@ fun SendScreen(
                         IconButton(onClick = { showDirectQrScanner = true }) {
                             Icon(
                                 imageVector = Icons.Default.QrCodeScanner,
-                                contentDescription = "Scan Receiver QR",
+                                contentDescription = stringResource(R.string.send_scan_qr_desc),
                                 tint = accent
                             )
                         }
@@ -258,9 +260,9 @@ fun SendScreen(
                                 ),
                                 modifier = Modifier.height(48.dp)
                             ) {
-                                Icon(Icons.Default.NearMe, contentDescription = "Send", modifier = Modifier.size(18.dp), tint = Color.White)
+                                Icon(Icons.Default.NearMe, contentDescription = stringResource(R.string.btn_send), modifier = Modifier.size(18.dp), tint = Color.White)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Send", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
+                                Text(stringResource(R.string.btn_send), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
                             }
                         }
                     }

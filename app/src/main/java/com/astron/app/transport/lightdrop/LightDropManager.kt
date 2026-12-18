@@ -6,66 +6,10 @@ import com.astron.app.core.util.QrCodeGenerator
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.util.zip.CRC32
 
-internal object Base64Compat {
-    private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    private val DECODE_TABLE = IntArray(256) { -1 }.apply {
-        for (i in ALPHABET.indices) this[ALPHABET[i].code] = i
-    }
-
-    /** Pure-Kotlin RFC 4648 Base64 encoder safe on Android API 24+ and JVM unit tests. */
-    fun encodeToString(bytes: ByteArray): String {
-        if (bytes.isEmpty()) return ""
-        val out = StringBuilder(((bytes.size + 2) / 3) * 4)
-        var i = 0
-        while (i < bytes.size) {
-            val b0 = bytes[i++].toInt() and 0xFF
-            val hasB1 = i < bytes.size
-            val b1 = if (hasB1) bytes[i++].toInt() and 0xFF else 0
-            val hasB2 = i < bytes.size
-            val b2 = if (hasB2) bytes[i++].toInt() and 0xFF else 0
-
-            val triple = (b0 shl 16) or (b1 shl 8) or b2
-            out.append(ALPHABET[(triple ushr 18) and 0x3F])
-            out.append(ALPHABET[(triple ushr 12) and 0x3F])
-            out.append(if (hasB1) ALPHABET[(triple ushr 6) and 0x3F] else '=')
-            out.append(if (hasB2) ALPHABET[triple and 0x3F] else '=')
-        }
-        return out.toString()
-    }
-
-    /** Pure-Kotlin RFC 4648 Base64 decoder safe on Android API 24+ and JVM unit tests. */
-    fun decode(str: String): ByteArray {
-        val clean = str.filterNot { it.isWhitespace() }
-        if (clean.isEmpty()) return ByteArray(0)
-        require(clean.length % 4 == 0) { "Invalid Base64 length: ${clean.length}" }
-        val padding = clean.takeLast(2).count { it == '=' }
-        val out = ByteArray((clean.length / 4) * 3 - padding)
-        var outIdx = 0
-        var i = 0
-        while (i < clean.length) {
-            val c0 = decodeChar(clean[i++])
-            val c1 = decodeChar(clean[i++])
-            val c2Char = clean[i++]
-            val c3Char = clean[i++]
-            val c2 = if (c2Char == '=') 0 else decodeChar(c2Char)
-            val c3 = if (c3Char == '=') 0 else decodeChar(c3Char)
-            val triple = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
-            out[outIdx++] = (triple ushr 16).toByte()
-            if (c2Char != '=' && outIdx < out.size) out[outIdx++] = (triple ushr 8).toByte()
-            if (c3Char != '=' && outIdx < out.size) out[outIdx++] = triple.toByte()
-        }
-        return out
-    }
-
-    private fun decodeChar(ch: Char): Int {
-        val code = ch.code
-        val value = if (code < 256) DECODE_TABLE[code] else -1
-        require(value >= 0) { "Invalid Base64 character: $ch" }
-        return value
-    }
-}
+typealias Base64Compat = com.astron.app.core.util.Base64Compat
 
 enum class OpticalDensity(val chunkSize: Int, val displayName: String, val description: String) {
     RESILIENT(128, "Resilient (128B)", "Maximum scanning stability for motion or low-light"),
@@ -102,8 +46,40 @@ class LightDropManager {
     }
 
     /**
+     * SENDER: Streams a bounded InputStream into sequenced OpticalFrames with CRC32 checksums,
+     * rejecting inputs exceeding [MAX_OPTICAL_FILE_SIZE] without unbounded memory allocation.
+     */
+    fun encodeStreamToFrames(
+        inputStream: InputStream,
+        sessionId: Int = (System.currentTimeMillis() and 0xFFFF).toInt(),
+        density: OpticalDensity = OpticalDensity.BALANCED,
+        fileName: String? = null
+    ): List<OpticalFrame> {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var totalRead = 0L
+        inputStream.use { stream ->
+            while (true) {
+                val n = stream.read(buf)
+                if (n == -1) break
+                totalRead += n
+                require(totalRead <= MAX_OPTICAL_FILE_SIZE) {
+                    "Stream size ($totalRead bytes) exceeds optical transfer limit (${MAX_OPTICAL_FILE_SIZE / (1024 * 1024)} MB)"
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        return encodeBytesToFrames(
+            bytes = out.toByteArray(),
+            sessionId = sessionId,
+            density = density,
+            fileName = fileName
+        )
+    }
+
+    /**
      * SENDER: Streams a file into sequenced OpticalFrames with CRC32 checksums,
-     * supporting adaptive density (128B, 256B, 512B) without buffering full file into memory.
+     * supporting adaptive density (128B, 256B, 512B) without buffering oversized files.
      */
     fun encodeFileToFrames(
         file: File,
@@ -163,6 +139,9 @@ class LightDropManager {
         density: OpticalDensity = OpticalDensity.BALANCED,
         fileName: String? = null
     ): List<OpticalFrame> {
+        require(bytes.size.toLong() <= MAX_OPTICAL_FILE_SIZE) {
+            "Payload size (${bytes.size} bytes) exceeds optical transfer limit (${MAX_OPTICAL_FILE_SIZE / (1024 * 1024)} MB)"
+        }
         val chunkSize = density.chunkSize
         val totalFrames = ((bytes.size + chunkSize - 1) / chunkSize).coerceAtLeast(1)
         val dataSha = CryptoManager.computeSha256(ByteArrayInputStream(bytes))
@@ -193,7 +172,7 @@ class LightDropManager {
 
     /**
      * Formats an OpticalFrame into a compact visual transmission string.
-     * Format: ASTL:version:sessionId:frameIdx:totalFrames:crc32:base64Payload[:encodedFileName[:fileSha256]]
+     * Format: ASTL:version:sessionId:frameIdx:totalFrames:crc32:base64Payload[:urlEncodedFileName[:fileSha256]]
      */
     fun serializeFrame(frame: OpticalFrame): String {
         val b64 = Base64Compat.encodeToString(frame.payload)
@@ -217,7 +196,8 @@ class LightDropManager {
     }
 
     /**
-     * RECEIVER: Parses a raw QR code string into a validated OpticalFrame.
+     * RECEIVER: Parses a raw QR code string into a validated OpticalFrame,
+     * rejecting out-of-range frameIndex / totalFrames or mismatched CRC32.
      */
     fun parseFrame(rawString: String): OpticalFrame? {
         try {
@@ -231,6 +211,8 @@ class LightDropManager {
             val sessionId = parts[2].toIntOrNull() ?: return null
             val frameIndex = parts[3].toIntOrNull() ?: return null
             val totalFrames = parts[4].toIntOrNull() ?: return null
+            if (totalFrames <= 0 || frameIndex !in 0 until totalFrames) return null
+
             val expectedCrc = parts[5].toLongOrNull() ?: return null
             val b64Payload = parts[6]
             val fileName = if (parts.size >= 8 && parts[7].isNotBlank()) {
@@ -254,8 +236,8 @@ class LightDropManager {
     }
 
     /**
-     * RECEIVER: Accumulator session that collects incoming frames, deduplicates,
-     * tracks missing frames, and reconstructs the completed file.
+     * RECEIVER: Accumulator session that collects incoming frames, validates session/bounds,
+     * deduplicates, tracks missing frames, and reconstructs the completed file.
      */
     class ReceiverSession(val sessionId: Int, val totalFrames: Int) {
         private val collectedFrames = mutableMapOf<Int, ByteArray>()
@@ -266,6 +248,9 @@ class LightDropManager {
 
         fun addFrame(frame: OpticalFrame): Boolean {
             if (frame.sessionId != sessionId) return false
+            if (totalFrames <= 0 || frame.totalFrames != totalFrames) return false
+            if (frame.frameIndex !in 0 until totalFrames) return false
+
             if (!frame.fileName.isNullOrBlank() && detectedFileName == null) {
                 detectedFileName = frame.fileName
             }
@@ -282,7 +267,7 @@ class LightDropManager {
             return CryptoManager.constantTimeEquals(actual.lowercase(), expected.lowercase())
         }
 
-        fun isComplete(): Boolean = collectedFrames.size == totalFrames
+        fun isComplete(): Boolean = totalFrames > 0 && collectedFrames.size == totalFrames
 
         val progress: Float
             get() = if (totalFrames > 0) collectedFrames.size.toFloat() / totalFrames else 0f
@@ -291,6 +276,7 @@ class LightDropManager {
             get() = collectedFrames.size
 
         fun getMissingFrameIndices(): List<Int> {
+            if (totalFrames <= 0) return emptyList()
             return (0 until totalFrames).filter { !collectedFrames.containsKey(it) }
         }
 

@@ -14,9 +14,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.astron.app.core.model.DuplicateAction
 import com.astron.app.core.model.PeerDevice
 import com.astron.app.core.model.TransportType
 import com.astron.app.core.security.CryptoManager
+import com.astron.app.core.storage.StorageManager
+import com.astron.app.core.util.AstronLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -25,13 +28,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.UUID
+import javax.crypto.SecretKey
 
 /**
  * Bluetooth Classic RFCOMM file transfer transport.
@@ -59,8 +67,8 @@ class BluetoothClassicTransport(private val context: Context) {
         val SERVICE_UUID: UUID = UUID.fromString("a2b3c4d5-e6f7-4801-8900-abcdef012345")
         const val SERVICE_NAME = "AstronFileTransfer"
 
-        /** Transfer protocol version tag sent at start of every connection. */
-        const val PROTOCOL_VERSION = 1
+        /** Transfer protocol version tag sent at start of every connection (v2 = ECDH PFS). */
+        const val PROTOCOL_VERSION = 2
 
         /** Chunk size optimized for BT throughput ~2 KB per chunk keeps buffers low. */
         const val CHUNK_SIZE = 2 * 1024  // 2 KB chunks for BT
@@ -304,161 +312,448 @@ class BluetoothClassicTransport(private val context: Context) {
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
-    // Data transfer — works the same on both sides once connected
+    // Data transfer — ECDH (NIST P-256) authenticated + AES-256-GCM + SHA-256 verified
     // ─────────────────────────────────────────────────────────────────────────────
 
+    private fun performSenderEcdhHandshake(out: DataOutputStream, input: DataInputStream): SecretKey {
+        val handshakeId = UUID.randomUUID().toString()
+        val keyPair = CryptoManager.generateEcKeyPair()
+        val pubBytes = CryptoManager.exportPublicKey(keyPair.public)
+        out.writeInt(PROTOCOL_VERSION)
+        out.writeUTF(handshakeId)
+        out.writeInt(pubBytes.size)
+        out.write(pubBytes)
+        out.flush()
+
+        val peerKeyLen = input.readInt()
+        require(peerKeyLen in 1..2048) { "Invalid Bluetooth peer ECDH public key length: $peerKeyLen" }
+        val peerPubBytes = ByteArray(peerKeyLen)
+        input.readFully(peerPubBytes)
+
+        return CryptoManager.deriveSharedSecretEcdh(
+            privateKey = keyPair.private,
+            peerPublicKeyBytes = peerPubBytes,
+            salt = handshakeId.toByteArray(Charsets.UTF_8),
+            info = "Astron-BT-ECDH-v2"
+        )
+    }
+
+    private fun performReceiverEcdhHandshake(input: DataInputStream, out: DataOutputStream): SecretKey {
+        val version = input.readInt()
+        require(version == PROTOCOL_VERSION) { "Unsupported Bluetooth protocol version: $version" }
+        val handshakeId = input.readUTF()
+        val peerKeyLen = input.readInt()
+        require(peerKeyLen in 1..2048) { "Invalid Bluetooth sender ECDH public key length: $peerKeyLen" }
+        val peerPubBytes = ByteArray(peerKeyLen)
+        input.readFully(peerPubBytes)
+
+        val keyPair = CryptoManager.generateEcKeyPair()
+        val pubBytes = CryptoManager.exportPublicKey(keyPair.public)
+        out.writeInt(pubBytes.size)
+        out.write(pubBytes)
+        out.flush()
+
+        return CryptoManager.deriveSharedSecretEcdh(
+            privateKey = keyPair.private,
+            peerPublicKeyBytes = peerPubBytes,
+            salt = handshakeId.toByteArray(Charsets.UTF_8),
+            info = "Astron-BT-ECDH-v2"
+        )
+    }
+
     /**
-     * Sends raw [data] bytes over [socket]. Prepends a length header and metadata.
-     * All bytes are encrypted with AES-256-GCM using [sessionToken].
+     * Pure JVM-testable bi-directional socket stream transfer using Ephemeral ECDH P-256
+     * (zero secret tokens transmitted over the wire), AES-256-GCM chunks, and encrypted SHA-256 trailer.
      */
-    suspend fun sendStream(
-        socket: BluetoothSocket,
+    suspend fun sendStreamPair(
+        outRaw: OutputStream,
+        inRaw: InputStream,
         data: InputStream,
         totalBytes: Long,
-        sessionToken: String,
         fileName: String = "",
         onProgress: (Long) -> Unit = {},
         isActive: () -> Boolean = { true }
     ): Boolean = withContext(Dispatchers.IO) {
         try {
-            val key = CryptoManager.deriveKeyFromToken(sessionToken)
-            val out = DataOutputStream(socket.outputStream.buffered(8 * 1024))
+            val out = DataOutputStream(BufferedOutputStream(outRaw, 8 * 1024))
+            val input = DataInputStream(BufferedInputStream(inRaw))
+            val sessionKey = performSenderEcdhHandshake(out, input)
 
-            // Header: protocol version + session token + file name + total size
-            out.writeInt(PROTOCOL_VERSION)
-            out.writeUTF(sessionToken)
             out.writeUTF(fileName)
             out.writeLong(totalBytes)
             out.flush()
 
             var sentBytes = 0L
+            val shaDigest = MessageDigest.getInstance("SHA-256")
+            val digestStream = DigestInputStream(data, shaDigest)
             val buffer = ByteArray(CHUNK_SIZE)
             var bytesRead: Int
 
-            while (data.read(buffer).also { bytesRead = it } != -1 && isActive()) {
+            while (digestStream.read(buffer).also { bytesRead = it } != -1 && isActive()) {
                 val chunk = buffer.copyOf(bytesRead)
-                val encrypted = CryptoManager.encryptAesGcm(chunk, key)
+                val encrypted = CryptoManager.encryptAesGcm(chunk, sessionKey)
                 out.writeInt(encrypted.size)
                 out.write(encrypted)
                 sentBytes += bytesRead
                 onProgress(sentBytes)
             }
 
-            // Sentinel: chunk size of -1 signals end of stream
-            out.writeInt(-1)
+            if (!isActive()) {
+                out.writeInt(-2) // Aborted sentinel
+                out.flush()
+                return@withContext false
+            }
+
+            out.writeInt(-1) // Clean EOF sentinel
+            val shaHex = shaDigest.digest().joinToString("") { "%02x".format(it) }
+            val encSha = CryptoManager.encryptAesGcm(shaHex.toByteArray(Charsets.UTF_8), sessionKey)
+            out.writeInt(encSha.size)
+            out.write(encSha)
             out.flush()
-            Log.d(TAG, "BT send complete: $sentBytes bytes for $fileName")
+            AstronLog.d(TAG, "BT send complete: $sentBytes bytes")
             true
         } catch (e: Throwable) {
-            Log.e(TAG, "BT send error", e)
+            AstronLog.e(TAG, "BT send error", e)
             false
         }
     }
 
+    /**
+     * Sends raw [data] bytes over [socket] with ephemeral ECDH + AES-256-GCM + SHA-256 verification.
+     */
+    suspend fun sendStream(
+        socket: BluetoothSocket,
+        data: InputStream,
+        totalBytes: Long,
+        @Suppress("UNUSED_PARAMETER") sessionToken: String = "",
+        fileName: String = "",
+        onProgress: (Long) -> Unit = {},
+        isActive: () -> Boolean = { true }
+    ): Boolean = sendStreamPair(
+        outRaw = socket.outputStream,
+        inRaw = socket.inputStream,
+        data = data,
+        totalBytes = totalBytes,
+        fileName = fileName,
+        onProgress = onProgress,
+        isActive = isActive
+    )
+
     data class BluetoothReceiveResult(
         val file: File,
         val fileName: String,
-        val bytesReceived: Long
+        val bytesReceived: Long,
+        val verified: Boolean = true
     )
 
-    /**
-     * Receives file from [socket] and writes it directly to storage, deriving key from transmitted token.
-     */
-    suspend fun receiveStreamToFile(
-        socket: BluetoothSocket,
-        storageManager: com.astron.app.core.storage.StorageManager,
-        sessionTokenFallback: String = "astron-bt",
+    suspend fun receiveStreamToFilePair(
+        inRaw: InputStream,
+        outRaw: OutputStream,
+        storageManager: StorageManager,
         onFileHeaderReceived: ((fileName: String, totalBytes: Long) -> Unit)? = null,
         onProgress: (Long) -> Unit = {},
         isActive: () -> Boolean = { true }
     ): BluetoothReceiveResult? = withContext(Dispatchers.IO) {
+        var stagingFile: File? = null
         try {
-            val input = DataInputStream(socket.inputStream.buffered(8 * 1024))
+            val input = DataInputStream(BufferedInputStream(inRaw, 8 * 1024))
+            val out = DataOutputStream(BufferedOutputStream(outRaw))
+            val sessionKey = performReceiverEcdhHandshake(input, out)
 
-            val version = input.readInt()
-            val token = try { input.readUTF() } catch (_: Throwable) { sessionTokenFallback }
             val fileName = try { input.readUTF() } catch (_: Throwable) { "" }
             val totalBytes = input.readLong()
-            Log.d(TAG, "BT receive: protocol v$version, file=$fileName, size=$totalBytes")
+            AstronLog.d(TAG, "BT receive: ECDH session active, expected size=$totalBytes")
 
             val safeName = if (fileName.isNotBlank()) CryptoManager.sanitizeFilename(fileName)
-                else "bt_incoming_${System.currentTimeMillis()}.bin"
-            val destFile = storageManager.createDestinationFile(safeName)
+            else "bt_incoming_${System.currentTimeMillis()}.bin"
+            val destFile = storageManager.prepareDestinationFile(safeName, "", DuplicateAction.KEEP_BOTH)
+            stagingFile = storageManager.getStagingFile(destFile)
+            stagingFile.parentFile?.mkdirs()
+            if (stagingFile.exists()) stagingFile.delete()
+
             onFileHeaderReceived?.invoke(destFile.name, totalBytes)
 
-            val key = CryptoManager.deriveKeyFromToken(token.ifBlank { sessionTokenFallback })
+            val shaDigest = MessageDigest.getInstance("SHA-256")
             var receivedBytes = 0L
+            var eofClean = false
 
-            destFile.outputStream().buffered(8 * 1024).use { output ->
+            stagingFile.outputStream().buffered(8 * 1024).use { output ->
                 while (isActive()) {
                     val chunkSize = input.readInt()
-                    if (chunkSize == -1) break // End of stream sentinel
+                    if (chunkSize == -1) {
+                        eofClean = true
+                        break
+                    }
+                    if (chunkSize == -2) {
+                        AstronLog.w(TAG, "BT sender aborted transfer")
+                        return@withContext null
+                    }
                     if (chunkSize <= 0 || chunkSize > 64 * 1024) {
-                        Log.e(TAG, "Invalid BT chunk size: $chunkSize — aborting")
+                        AstronLog.e(TAG, "Invalid BT chunk size: $chunkSize — aborting")
                         return@withContext null
                     }
                     val encryptedChunk = ByteArray(chunkSize)
                     input.readFully(encryptedChunk)
-                    val decrypted = CryptoManager.decryptAesGcm(encryptedChunk, key)
+                    val decrypted = CryptoManager.decryptAesGcm(encryptedChunk, sessionKey)
+                    shaDigest.update(decrypted)
                     output.write(decrypted)
                     receivedBytes += decrypted.size
                     onProgress(receivedBytes)
                 }
                 output.flush()
             }
-            Log.d(TAG, "BT receive complete: $receivedBytes bytes to ${destFile.name}")
-            BluetoothReceiveResult(destFile, destFile.name, receivedBytes)
+
+            if (!eofClean) {
+                stagingFile.delete()
+                return@withContext null
+            }
+
+            val trailerLen = input.readInt()
+            if (trailerLen <= 28 || trailerLen > 4096) {
+                stagingFile.delete()
+                return@withContext null
+            }
+            val encSha = ByteArray(trailerLen)
+            input.readFully(encSha)
+            val expectedSha = String(CryptoManager.decryptAesGcm(encSha, sessionKey), Charsets.UTF_8)
+            val actualSha = shaDigest.digest().joinToString("") { "%02x".format(it) }
+
+            if (expectedSha.isBlank() || !CryptoManager.constantTimeEquals(actualSha.lowercase(), expectedSha.lowercase())) {
+                AstronLog.e(TAG, "BT SHA-256 mismatch — deleting staged payload")
+                stagingFile.delete()
+                return@withContext null
+            }
+
+            val committed = storageManager.commitStagingFile(stagingFile, destFile)
+            stagingFile = null
+            AstronLog.d(TAG, "BT receive verified & committed: $receivedBytes bytes")
+            BluetoothReceiveResult(committed, committed.name, receivedBytes, verified = true)
         } catch (e: Throwable) {
-            Log.e(TAG, "BT receive error", e)
+            stagingFile?.delete()
+            AstronLog.e(TAG, "BT receive error", e)
             null
         }
     }
 
     /**
-     * Receives data from [socket] and writes it to [output].
-     * Decrypts each chunk using AES-256-GCM with the session key.
-     *
-     * @return Total bytes received or -1 on error.
+     * Receives encrypted stream over Bluetooth RFCOMM [socket] using ephemeral ECDH,
+     * stages into `.astron_tmp`, and commits only after constant-time SHA-256 verification.
+     */
+    suspend fun receiveStreamToFile(
+        socket: BluetoothSocket,
+        storageManager: StorageManager,
+        @Suppress("UNUSED_PARAMETER") sessionTokenFallback: String = "",
+        onFileHeaderReceived: ((fileName: String, totalBytes: Long) -> Unit)? = null,
+        onProgress: (Long) -> Unit = {},
+        isActive: () -> Boolean = { true }
+    ): BluetoothReceiveResult? = receiveStreamToFilePair(
+        inRaw = socket.inputStream,
+        outRaw = socket.outputStream,
+        storageManager = storageManager,
+        onFileHeaderReceived = onFileHeaderReceived,
+        onProgress = onProgress,
+        isActive = isActive
+    )
+
+    /**
+     * Multi-file batch sender over a single RFCOMM socket (1 ECDH handshake -> N framed files).
+     */
+    suspend fun sendBatchPair(
+        outRaw: OutputStream,
+        inRaw: InputStream,
+        entries: List<Triple<String, Long, () -> InputStream?>>,
+        onProgress: (Long) -> Unit = {},
+        onFileSent: (index: Int) -> Unit = {},
+        isActive: () -> Boolean = { true }
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val out = DataOutputStream(BufferedOutputStream(outRaw, 8 * 1024))
+            val input = DataInputStream(BufferedInputStream(inRaw))
+            val sessionKey = performSenderEcdhHandshake(out, input)
+            out.writeInt(entries.size)
+            out.flush()
+
+            var cumulativeSent = 0L
+            val buffer = ByteArray(CHUNK_SIZE)
+            for ((idx, entry) in entries.withIndex()) {
+                if (!isActive()) {
+                    out.writeInt(-2)
+                    out.flush()
+                    return@withContext false
+                }
+                val (fileName, totalBytes, streamProvider) = entry
+                val stream = streamProvider() ?: return@withContext false
+                out.writeUTF(fileName)
+                out.writeLong(totalBytes)
+                out.flush()
+
+                val shaDigest = MessageDigest.getInstance("SHA-256")
+                DigestInputStream(stream, shaDigest).use { ds ->
+                    var bytesRead: Int
+                    while (ds.read(buffer).also { bytesRead = it } != -1 && isActive()) {
+                        val encrypted = CryptoManager.encryptAesGcm(buffer.copyOf(bytesRead), sessionKey)
+                        out.writeInt(encrypted.size)
+                        out.write(encrypted)
+                        cumulativeSent += bytesRead
+                        onProgress(cumulativeSent)
+                    }
+                }
+                if (!isActive()) {
+                    out.writeInt(-2)
+                    out.flush()
+                    return@withContext false
+                }
+                out.writeInt(-1)
+                val shaHex = shaDigest.digest().joinToString("") { "%02x".format(it) }
+                val encSha = CryptoManager.encryptAesGcm(shaHex.toByteArray(Charsets.UTF_8), sessionKey)
+                out.writeInt(encSha.size)
+                out.write(encSha)
+                out.flush()
+                onFileSent(idx)
+            }
+            true
+        } catch (e: Throwable) {
+            AstronLog.e(TAG, "BT batch send error", e)
+            false
+        }
+    }
+
+    suspend fun receiveBatchToFilePair(
+        inRaw: InputStream,
+        outRaw: OutputStream,
+        storageManager: StorageManager,
+        onFileHeaderReceived: ((fileName: String, totalBytes: Long) -> Unit)? = null,
+        onProgress: (Long) -> Unit = {},
+        isActive: () -> Boolean = { true }
+    ): List<BluetoothReceiveResult> = withContext(Dispatchers.IO) {
+        val results = mutableListOf<BluetoothReceiveResult>()
+        var stagingFile: File? = null
+        try {
+            val input = DataInputStream(BufferedInputStream(inRaw, 8 * 1024))
+            val out = DataOutputStream(BufferedOutputStream(outRaw))
+            val sessionKey = performReceiverEcdhHandshake(input, out)
+            val fileCount = input.readInt()
+            if (fileCount <= 0 || fileCount > 10_000) return@withContext emptyList()
+
+            var cumulativeReceived = 0L
+            for (i in 0 until fileCount) {
+                if (!isActive()) break
+                val fileName = input.readUTF()
+                val totalBytes = input.readLong()
+                val safeName = if (fileName.isNotBlank()) CryptoManager.sanitizeFilename(fileName)
+                else "bt_incoming_${System.currentTimeMillis()}_$i.bin"
+                val destFile = storageManager.prepareDestinationFile(safeName, "", DuplicateAction.KEEP_BOTH)
+                stagingFile = storageManager.getStagingFile(destFile)
+                stagingFile.parentFile?.mkdirs()
+                if (stagingFile.exists()) stagingFile.delete()
+                onFileHeaderReceived?.invoke(destFile.name, totalBytes)
+
+                val shaDigest = MessageDigest.getInstance("SHA-256")
+                var fileReceived = 0L
+                var eofClean = false
+                stagingFile.outputStream().buffered(8 * 1024).use { fileOut ->
+                    while (isActive()) {
+                        val chunkSize = input.readInt()
+                        if (chunkSize == -1) {
+                            eofClean = true
+                            break
+                        }
+                        if (chunkSize <= 0 || chunkSize > 64 * 1024) return@withContext emptyList()
+                        val enc = ByteArray(chunkSize)
+                        input.readFully(enc)
+                        val dec = CryptoManager.decryptAesGcm(enc, sessionKey)
+                        shaDigest.update(dec)
+                        fileOut.write(dec)
+                        fileReceived += dec.size
+                        cumulativeReceived += dec.size
+                        onProgress(cumulativeReceived)
+                    }
+                    fileOut.flush()
+                }
+                if (!eofClean) {
+                    stagingFile.delete()
+                    return@withContext emptyList()
+                }
+                val trailerLen = input.readInt()
+                if (trailerLen <= 28 || trailerLen > 4096) {
+                    stagingFile.delete()
+                    return@withContext emptyList()
+                }
+                val encSha = ByteArray(trailerLen)
+                input.readFully(encSha)
+                val expectedSha = String(CryptoManager.decryptAesGcm(encSha, sessionKey), Charsets.UTF_8)
+                val actualSha = shaDigest.digest().joinToString("") { "%02x".format(it) }
+                if (expectedSha.isBlank() || !CryptoManager.constantTimeEquals(actualSha.lowercase(), expectedSha.lowercase())) {
+                    stagingFile.delete()
+                    return@withContext emptyList()
+                }
+                val committed = storageManager.commitStagingFile(stagingFile, destFile)
+                stagingFile = null
+                results.add(BluetoothReceiveResult(committed, committed.name, fileReceived, verified = true))
+            }
+            results
+        } catch (e: Throwable) {
+            stagingFile?.delete()
+            AstronLog.e(TAG, "BT batch receive error", e)
+            emptyList()
+        }
+    }
+
+    /**
+     * Receives data from [socket] and writes it to [output] using ECDH + AES-256-GCM + SHA-256 verification.
+     * Returns Total bytes received or -1 on error / integrity mismatch.
      */
     suspend fun receiveStream(
         socket: BluetoothSocket,
         output: OutputStream,
-        sessionToken: String,
+        @Suppress("UNUSED_PARAMETER") sessionToken: String = "",
         onProgress: (Long) -> Unit = {},
         isActive: () -> Boolean = { true }
     ): Long = withContext(Dispatchers.IO) {
         try {
-            val input = DataInputStream(socket.inputStream.buffered(8 * 1024))
+            val input = DataInputStream(BufferedInputStream(socket.inputStream, 8 * 1024))
+            val out = DataOutputStream(BufferedOutputStream(socket.outputStream))
+            val sessionKey = performReceiverEcdhHandshake(input, out)
 
-            val version = input.readInt()
-            val token = try { input.readUTF() } catch (_: Throwable) { sessionToken }
-            val fileName = try { input.readUTF() } catch (_: Throwable) { "" }
-            val totalBytes = input.readLong()
-            Log.d(TAG, "BT receive: protocol v$version, expecting $totalBytes bytes for $fileName")
+            try { input.readUTF() } catch (_: Throwable) { "" }
+            input.readLong()
 
-            val key = CryptoManager.deriveKeyFromToken(token.ifBlank { sessionToken })
+            val shaDigest = MessageDigest.getInstance("SHA-256")
             var receivedBytes = 0L
+            var eofClean = false
 
             while (isActive()) {
                 val chunkSize = input.readInt()
-                if (chunkSize == -1) break // End of stream sentinel
+                if (chunkSize == -1) {
+                    eofClean = true
+                    break
+                }
                 if (chunkSize <= 0 || chunkSize > 64 * 1024) {
-                    Log.e(TAG, "Invalid BT chunk size: $chunkSize — aborting")
                     return@withContext -1L
                 }
                 val encryptedChunk = ByteArray(chunkSize)
                 input.readFully(encryptedChunk)
-                val decrypted = CryptoManager.decryptAesGcm(encryptedChunk, key)
+                val decrypted = CryptoManager.decryptAesGcm(encryptedChunk, sessionKey)
+                shaDigest.update(decrypted)
                 output.write(decrypted)
                 receivedBytes += decrypted.size
                 onProgress(receivedBytes)
             }
-
             output.flush()
-            Log.d(TAG, "BT receive complete: $receivedBytes bytes")
+            if (!eofClean) return@withContext -1L
+
+            val trailerLen = input.readInt()
+            if (trailerLen <= 28 || trailerLen > 4096) return@withContext -1L
+            val encSha = ByteArray(trailerLen)
+            input.readFully(encSha)
+            val expectedSha = String(CryptoManager.decryptAesGcm(encSha, sessionKey), Charsets.UTF_8)
+            val actualSha = shaDigest.digest().joinToString("") { "%02x".format(it) }
+            if (!CryptoManager.constantTimeEquals(actualSha.lowercase(), expectedSha.lowercase())) {
+                return@withContext -1L
+            }
             receivedBytes
         } catch (e: Throwable) {
-            Log.e(TAG, "BT receive error", e)
+            AstronLog.e(TAG, "BT receive error", e)
             -1L
         }
     }

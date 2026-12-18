@@ -22,12 +22,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,6 +38,9 @@ import androidx.compose.ui.unit.sp
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.astron.app.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.astron.app.core.model.TransferPriority
 import com.astron.app.core.nfc.NfcManager
 import com.astron.app.core.permissions.PermissionManager
@@ -62,7 +67,11 @@ fun HomeDiagnosticsSheet(
     onOpenPermissions: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val allPermissionsGranted = remember { PermissionManager.hasAllRequiredPermissions(context) }
+    val allPermissionsGranted by produceState(initialValue = false, key1 = context) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { PermissionManager.hasAllRequiredPermissions(context) }.getOrDefault(false)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -81,7 +90,7 @@ fun HomeDiagnosticsSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Live System Telemetry",
+                    text = stringResource(R.string.home_diagnostics_title),
                     color = TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
@@ -94,7 +103,7 @@ fun HomeDiagnosticsSheet(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (localIp != null) "LAN Ready" else "Offline",
+                        text = stringResource(if (localIp != null) R.string.home_diagnostics_lan_ready else R.string.home_diagnostics_offline),
                         color = if (localIp != null) VerifiedAccent else ErrorAccent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
@@ -124,7 +133,7 @@ fun HomeDiagnosticsSheet(
                         .height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("Configure App Permissions", color = CosmicCyan, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.home_diagnostics_configure_perms), color = CosmicCyan, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(modifier = Modifier.height(10.dp))
             }
@@ -140,7 +149,7 @@ fun HomeDiagnosticsSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = CosmicCyan),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text("Manage App Settings", color = Color.White, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.home_diagnostics_manage_settings), color = Color.White, fontWeight = FontWeight.Bold)
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -158,30 +167,45 @@ fun LiveDiagnosticsList(
     transferPriority: TransferPriority? = null
 ) {
     val context = LocalContext.current
-    val caps = remember(localIp) { CapabilityDetector.refresh(context) }
-    val activeWebDropUrl = WebDropServer.activeDisplayUrl
-    val hasHce = remember { NfcManager.isHceSupported(context) }
-    val staApConcurrent = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            runCatching { wm?.isStaApConcurrencySupported ?: false }.getOrDefault(false)
-        } else false
+    val capsState by produceState<com.astron.app.transport.DeviceCapabilities?>(initialValue = null, key1 = localIp) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { CapabilityDetector.refresh(context) }.getOrNull()
+        }
     }
-    val allPermsGranted = remember { PermissionManager.hasAllRequiredPermissions(context) }
+    val caps = capsState
+    val activeWebDropUrl = WebDropServer.activeDisplayUrl
+    val hasHce by produceState(initialValue = false, key1 = context) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { NfcManager.isHceSupported(context) }.getOrDefault(false)
+        }
+    }
+    val staApConcurrent by produceState(initialValue = false, key1 = context) {
+        value = withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                runCatching { wm?.isStaApConcurrencySupported ?: false }.getOrDefault(false)
+            } else false
+        }
+    }
+    val allPermsGranted by produceState(initialValue = false, key1 = context) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { PermissionManager.hasAllRequiredPermissions(context) }.getOrDefault(false)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         DiagnosticItem("Device Identity", "$deviceName (${Build.MODEL})")
         DiagnosticItem("Local IPv4 Address", localIp ?: "No active Wi-Fi interface")
-        DiagnosticItem("Network Type", caps.networkType.name)
+        DiagnosticItem("Network Type", caps?.networkType?.name ?: "Checking...")
         DiagnosticItem("LAN Socket Port", "TCP 52737 (ECDH P-256 + AES-256-GCM)")
         DiagnosticItem("Web Drop Server", activeWebDropUrl ?: "Standby (starts on Web Drop screen)")
         if (relayEndpoint != null) {
             DiagnosticItem("Relay Server", relayEndpoint.ifBlank { "Unconfigured" })
         }
-        DiagnosticItem("Wi-Fi Direct / Aware", "Direct: ${if (caps.hasWifiDirect) "Supported" else "No"} • Aware: ${if (caps.hasWifiAware) "Supported" else "No"}")
+        DiagnosticItem("Wi-Fi Direct / Aware", "Direct: ${if (caps?.hasWifiDirect == true) "Supported" else "No"} • Aware: ${if (caps?.hasWifiAware == true) "Supported" else "No"}")
         DiagnosticItem("STA + AP Hotspot", if (staApConcurrent) "Concurrent Supported" else "Single-Radio (Exclusive SoftAP)")
-        DiagnosticItem("Bluetooth / BLE / NFC", "BLE: ${if (caps.hasBle) "Supported" else "No"} • NFC HCE: ${if (hasHce) "Active" else if (caps.hasNfc) "Reader Only" else "No"}")
-        DiagnosticItem("USB Host / OTG", if (caps.hasUsbDriveAttached) "Drive Mounted" else if (caps.hasUsbHost) "Host Ready (No Drive)" else "Unsupported")
+        DiagnosticItem("Bluetooth / BLE / NFC", "BLE: ${if (caps?.hasBle == true) "Supported" else "No"} • NFC HCE: ${if (hasHce) "Active" else if (caps?.hasNfc == true) "Reader Only" else "No"}")
+        DiagnosticItem("USB Host / OTG", if (caps?.hasUsbDriveAttached == true) "Drive Mounted" else if (caps?.hasUsbHost == true) "Host Ready (No Drive)" else "Unsupported")
         if (transferPriority != null) {
             val baseChunkKb = LanTransport.getChunkBufferSize(transferPriority) / 1024
             DiagnosticItem("Base Chunk Size", "$baseChunkKb KB (${transferPriority.title})")

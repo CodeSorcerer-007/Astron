@@ -33,7 +33,10 @@ object AppModule {
         context,
         AstronDatabase::class.java,
         AstronDatabase.DATABASE_NAME
-    ).fallbackToDestructiveMigrationOnDowngrade(true).build()
+    )
+        .addMigrations(AstronDatabase.MIGRATION_1_2)
+        .fallbackToDestructiveMigrationOnDowngrade(true)
+        .build()
 
     @Provides
     @Singleton

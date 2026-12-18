@@ -1,14 +1,130 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- App Identity -->
     <string name="app_name">Astron</string>
 
     <!-- Navigation & Core Actions -->
     <string name="nav_settings">Settings</string>
+    <string name="nav_history">Transfer History</string>
+    <string name="nav_file_browser_desc">Built-in File Explorer</string>
+    <string name="nav_history_desc">Transfer History</string>
     <string name="btn_cancel">Cancel</string>
     <string name="btn_done">Done</string>
     <string name="btn_close">Close</string>
     <string name="btn_back">Back</string>
     <string name="btn_clear_all">Clear All</string>
+    <string name="btn_dismiss">Dismiss</string>
+    <string name="btn_resume">Resume</string>
+    <string name="btn_pause">Pause</string>
+    <string name="btn_accept">Accept</string>
+    <string name="btn_accept_anyway">Accept Anyway</string>
+    <string name="btn_decline">Decline</string>
+    <string name="btn_open">Open</string>
+    <string name="btn_share">Share</string>
+    <string name="btn_save">Save</string>
+    <string name="btn_send">Send</string>
+    <string name="btn_grant_permission">Grant Permission</string>
+    <string name="btn_select_all">Select All</string>
+    <string name="btn_clear">Clear</string>
+
+    <!-- Security & SAS Verification -->
+    <string name="security_code_label">Security Code: %1$s</string>
+    <string name="security_code_hint">Verify this 6-digit code matches the other device</string>
+    <string name="settings_relay_tls_label">Use TLS (wss://)</string>
+    <string name="settings_relay_tls_sub">Recommended for WAN relays</string>
+    <string name="settings_relay_tls_required_error">Non-loopback relays require TLS (wss://). Disabling TLS is permitted only for localhost testing.</string>
+
+    <!-- Home Screen -->
+    <string name="home_wifi_warning_desc">Wi-Fi Warning</string>
+    <string name="home_wifi_warning_text">No Wi-Fi detected. Connect to Wi-Fi or use LightDrop (Optical).</string>
+    <string name="home_send_title">SEND</string>
+    <string name="home_send_sub">Photos, videos, files &amp; APKs</string>
+    <string name="home_send_desc">Send files, photos, videos, or apps</string>
+    <string name="home_receive_title">RECEIVE</string>
+    <string name="home_receive_sub">Make visible &amp; show pairing QR</string>
+    <string name="home_receive_desc">Receive files from nearby devices</string>
+    <string name="home_explorer_title">FILE EXPLORER</string>
+    <string name="home_explorer_sub">Browse photos, videos, docs &amp; apps</string>
+    <string name="home_explorer_desc">Open File Explorer to browse photos, videos, documents, and apps</string>
+    <string name="home_apps_title">Apps</string>
+    <string name="home_apps_sub">APK &amp; Bundles</string>
+    <string name="home_webdrop_title">Web Drop</string>
+    <string name="home_webdrop_sub">Browser Share</string>
+    <string name="home_lightdrop_title">Light Drop</string>
+    <string name="home_lightdrop_sub">Optical Air-Gap</string>
+    <string name="home_latest_received">LATEST RECEIVED FILE</string>
+    <string name="home_recent_transfers">Recent Transfers</string>
+    <string name="home_recent_empty">No recent transfers — completed transfers will appear here.</string>
+    <string name="home_internal_storage">Internal Storage</string>
+    <string name="home_interrupted_title">Interrupted Transfer Detected</string>
+    <string name="home_interrupted_resume">Resume Transfer</string>
+    <string name="home_permissions_title">Permissions Required</string>
+    <string name="home_permissions_body">Astron requires storage, nearby devices, camera, and notification permissions to discover peers, preview media, and transfer files seamlessly.</string>
+    <string name="home_permissions_grant">Grant Permissions</string>
+    <string name="home_permissions_system_settings">Open System Settings</string>
+    <string name="home_diagnostics_title">Live System Telemetry</string>
+    <string name="home_diagnostics_lan_ready">LAN Ready</string>
+    <string name="home_diagnostics_offline">Offline</string>
+    <string name="home_diagnostics_configure_perms">Configure App Permissions</string>
+    <string name="home_diagnostics_manage_settings">Manage App Settings</string>
+
+    <!-- Send & File Browser -->
+    <string name="send_title">Select Files &amp; Apps</string>
+    <string name="send_scan_qr_desc">Scan Receiver QR</string>
+    <string name="file_browser_title">Select Files</string>
+    <string name="file_browser_browse_system">Browse System Files</string>
+    <string name="file_browser_indexing" tools:ignore="TypographyEllipsis">Indexing cosmic files...</string>
+    <string name="file_browser_no_files">No files found in this category</string>
+    <string name="file_browser_scoped_hint">Android Scoped Storage may hide documents created by other apps.</string>
+    <string name="file_browser_permission_title">Permission Required</string>
+    <string name="file_browser_permission_body">Astron requires storage and media access to show and transfer your files, photos, videos, and music.</string>
+    <string name="file_browser_partial_access">Showing selected photos/videos only</string>
+    <string name="file_browser_allow_more">Allow More</string>
+
+    <!-- Receive & Incoming Transfer -->
+    <string name="receive_title">Receive Files</string>
+    <string name="receive_qr_content_desc">Pairing QR Code</string>
+    <string name="receive_hotspot_fallback_prompt">No Wi-Fi? Switch to Direct Hotspot</string>
+    <string name="receive_visible_as">Visible as \"%1$s\"</string>
+    <string name="receive_qr_scan_title">Scan to Pair Instantly</string>
+    <string name="receive_generating_qr">Generating pairing matrix&#8230;</string>
+    <string name="receive_nearby_discovery">Nearby senders can discover this device on the local network</string>
+    <string name="receive_hotspot_active_desc">Broadcasting direct peer-to-peer Wi-Fi hotspot</string>
+    <string name="incoming_request_title">%1$s wants to send:</string>
+    <plurals name="incoming_files_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="incoming_low_storage">Low disk space: only %1$s available</string>
+    <string name="incoming_free_storage">Free storage: %1$s</string>
+
+    <!-- Transfer Screen -->
+    <string name="transfer_paused_banner">Transfer Paused • Tap Resume to continue</string>
+    <string name="transfer_cancel_desc">Cancel Transfer</string>
+    <string name="transfer_status_completed">COMPLETED</string>
+    <string name="transfer_status_failed">FAILED</string>
+    <string name="transfer_status_cancelled">CANCELLED</string>
+    <string name="transfer_status_paused">PAUSED</string>
+    <string name="transfer_status_transferring">TRANSFERRING</string>
+    <string name="transfer_status_verifying">VERIFYING INTEGRITY</string>
+    <string name="transfer_nearby_device">Nearby Device</string>
+
+    <!-- Web Drop & Light Drop -->
+    <string name="webdrop_title">Web Drop</string>
+    <string name="webdrop_close">Close Web Drop</string>
+    <string name="webdrop_subtitle">Share with any PC, Mac, iPhone, or Linux browser on your local Wi-Fi without installing an app</string>
+    <string name="webdrop_scan_camera">Scan with Camera</string>
+    <string name="webdrop_open_url_hint">Or open the URL below in any browser on the same Wi-Fi network</string>
+    <string name="webdrop_access_token_prefix">Access Token: </string>
+    <string name="lightdrop_title">Light Drop (Zero-Radio)</string>
+    <string name="lightdrop_tab_transmit">Transmit (Screen)</string>
+    <string name="lightdrop_tab_receive">Receive (Camera)</string>
+    <string name="lightdrop_zero_radio_badge">ZERO-RADIO MODE • AIR-GAPPED OPTICAL STREAM</string>
+    <string name="lightdrop_generating_frames">Generating optical frames&#8230;</string>
+    <string name="lightdrop_select_file">Select File to Stream</string>
+    <string name="lightdrop_choose_file">Choose File</string>
+    <string name="lightdrop_point_camera">Point receiver camera at this screen to capture frames</string>
+    <string name="lightdrop_camera_required">Camera Access Required</string>
+    <string name="lightdrop_grant_camera">Grant Camera Access</string>
 
     <!-- Telemetry Headers -->
     <string name="telemetry_live_speed">LIVE SPEED</string>
@@ -22,6 +138,13 @@
     <string name="nfc_unavailable_status">NFC Disabled or Unavailable</string>
 
     <!-- Settings -->
+    <string name="settings_section_identity">Device Identity</string>
+    <string name="settings_device_name">Device Name</string>
+    <string name="settings_section_strategy">Transfer Strategy</string>
+    <string name="settings_transfer_priority">Transfer Priority</string>
+    <string name="settings_transfer_priority_mode">Transfer Priority Mode</string>
+    <string name="settings_auto_accept">Auto-Accept Transfers</string>
+    <string name="settings_auto_accept_sub">Skip confirmation prompt for incoming transfers</string>
     <string name="settings_section_relay">Remote Internet Relay</string>
     <string name="settings_relay_endpoint">Custom Relay Server</string>
     <string name="settings_relay_unset">Disabled — configure a self-hosted relay endpoint to send over WAN</string>
@@ -29,9 +152,22 @@
     <string name="settings_relay_host_label">Relay Host or IP</string>
     <string name="settings_relay_port_label">Relay Port (1&#8211;65535)</string>
     <string name="settings_relay_clear">Disable Relay</string>
+    <string name="settings_section_interaction">Interaction</string>
+    <string name="settings_dark_theme">Dark Theme</string>
+    <string name="settings_dark_theme_sub">Cosmic Obsidian high-contrast dark theme</string>
+    <string name="settings_haptic_feedback">Haptic Feedback</string>
+    <string name="settings_haptic_feedback_sub">Tactile vibrations on connect &amp; completion</string>
+    <string name="settings_acoustic_chimes">Acoustic Chimes</string>
+    <string name="settings_acoustic_chimes_sub">Audio cues on start, alert &amp; completion</string>
+    <string name="settings_section_advanced">Advanced</string>
+    <string name="settings_diagnostics_title">Connection Diagnostics</string>
+    <string name="settings_diagnostics_sub">Inspect network interfaces, IP addresses &amp; socket state</string>
+    <string name="settings_footer_tagline">Local-First • Encrypted • Zero Cloud</string>
     <string name="settings_save">Save</string>
 
     <!-- History & Fallbacks -->
+    <string name="history_empty_title">No recent transfers</string>
+    <string name="history_empty_sub">Your completed transfers will appear here.</string>
     <string name="history_clear_confirm_title">Clear Transfer History?</string>
     <string name="history_clear_confirm_body">This permanently removes all saved transfer records from this device.</string>
     <string name="receive_wifi_direct_fallback">Switch to Wi-Fi Direct</string>

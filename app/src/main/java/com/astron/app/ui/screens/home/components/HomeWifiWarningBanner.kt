@@ -18,9 +18,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.astron.app.R
 import com.astron.app.ui.theme.CrimsonError
 
 @Composable
@@ -40,13 +42,13 @@ fun HomeWifiWarningBanner(
     ) {
         Icon(
             imageVector = Icons.Default.WarningAmber,
-            contentDescription = "Wi-Fi Warning",
+            contentDescription = stringResource(R.string.home_wifi_warning_desc),
             tint = CrimsonError,
             modifier = Modifier.size(18.dp)
         )
         Spacer(modifier = Modifier.width(10.dp))
         Text(
-            text = "No Wi-Fi detected. Connect to Wi-Fi or use LightDrop (Optical).",
+            text = stringResource(R.string.home_wifi_warning_text),
             color = CrimsonError,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,

@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.astron.app.R
 import com.astron.app.core.util.LocalHapticEngine
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CosmicAccent
@@ -56,6 +58,10 @@ fun PrimaryActionCards(
     val haptic = LocalHapticFeedback.current
     val hapticEngine = LocalHapticEngine.current
 
+    val sendDesc = stringResource(R.string.home_send_desc)
+    val receiveDesc = stringResource(R.string.home_receive_desc)
+    val explorerDesc = stringResource(R.string.home_explorer_desc)
+
     Column(modifier = modifier.fillMaxWidth()) {
         // PRIMARY ACTION 1: SEND (Swiss Cobalt Gradient Hero Card)
         Box(
@@ -64,7 +70,7 @@ fun PrimaryActionCards(
                 .height(84.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(Brush.horizontalGradient(listOf(CosmicCyan, ElectricBlue)))
-                .semantics(mergeDescendants = true) { contentDescription = "Send files, photos, videos, or apps" }
+                .semantics(mergeDescendants = true) { contentDescription = sendDesc }
                 .clickable(role = Role.Button) {
                     hapticEngine?.heavyClick() ?: haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onSendClicked()
@@ -98,14 +104,14 @@ fun PrimaryActionCards(
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "SEND",
+                            text = stringResource(R.string.home_send_title),
                             color = Color.White,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 1.sp
                         )
                         Text(
-                            text = "Photos, videos, files & APKs",
+                            text = stringResource(R.string.home_send_sub),
                             color = Color.White.copy(alpha = 0.85f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
@@ -136,7 +142,7 @@ fun PrimaryActionCards(
                 .clip(RoundedCornerShape(22.dp))
                 .background(SurfaceLight)
                 .border(1.5.dp, CosmicAccent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
-                .semantics(mergeDescendants = true) { contentDescription = "Receive files from nearby devices" }
+                .semantics(mergeDescendants = true) { contentDescription = receiveDesc }
                 .clickable(role = Role.Button) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onReceiveClicked()
@@ -170,14 +176,14 @@ fun PrimaryActionCards(
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "RECEIVE",
+                            text = stringResource(R.string.home_receive_title),
                             color = TextPrimary,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 1.sp
                         )
                         Text(
-                            text = "Make visible & show pairing QR",
+                            text = stringResource(R.string.home_receive_sub),
                             color = TextSecondary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
@@ -208,7 +214,7 @@ fun PrimaryActionCards(
                     .background(SurfaceLight)
                     .border(1.dp, BorderLight, RoundedCornerShape(18.dp))
                     .semantics(mergeDescendants = true) {
-                        contentDescription = "Open File Explorer to browse photos, videos, documents, and apps"
+                        contentDescription = explorerDesc
                     }
                     .clickable(role = Role.Button) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -243,14 +249,14 @@ fun PrimaryActionCards(
                         Spacer(modifier = Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "FILE EXPLORER",
+                                text = stringResource(R.string.home_explorer_title),
                                 color = TextPrimary,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.6.sp
                             )
                             Text(
-                                text = "Browse photos, videos, docs & apps",
+                                text = stringResource(R.string.home_explorer_sub),
                                 color = TextSecondary,
                                 fontSize = 11.sp,
                                 maxLines = 1,

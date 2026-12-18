@@ -58,9 +58,9 @@ import com.astron.app.core.util.PairingUtils
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,14 +96,15 @@ fun ReceiveScreen(
     onTransferAccepted: () -> Unit,
     viewModel: ReceiveViewModel = hiltViewModel()
 ) {
-    val deviceName by viewModel.deviceName.collectAsState()
-    val session by viewModel.session.collectAsState()
-    val pendingManifest by viewModel.pendingManifest.collectAsState()
-    val qrBitmap by viewModel.qrBitmap.collectAsState()
-    val isHotspotMode by viewModel.isHotspotMode.collectAsState()
-    val hotspotConfig by viewModel.hotspotConfig.collectAsState()
-    val wifiDirectGroup by viewModel.wifiDirectGroup.collectAsState()
-    val hotspotError by viewModel.hotspotError.collectAsState()
+    val deviceName by viewModel.deviceName.collectAsStateWithLifecycle()
+    val session by viewModel.session.collectAsStateWithLifecycle()
+    val pendingManifest by viewModel.pendingManifest.collectAsStateWithLifecycle()
+    val qrBitmap by viewModel.qrBitmap.collectAsStateWithLifecycle()
+    val isHotspotMode by viewModel.isHotspotMode.collectAsStateWithLifecycle()
+    val hotspotConfig by viewModel.hotspotConfig.collectAsStateWithLifecycle()
+    val wifiDirectGroup by viewModel.wifiDirectGroup.collectAsStateWithLifecycle()
+    val hotspotError by viewModel.hotspotError.collectAsStateWithLifecycle()
+    val localIp by viewModel.localIp.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val activity = context as? Activity
@@ -151,7 +152,7 @@ fun ReceiveScreen(
                     deviceName = name,
                     hostIp = config.ipAddress,
                     port = PairingUtils.DEFAULT_PORT,
-                    sessionToken = "",
+                    sessionToken = viewModel.pairingToken,
                     transportType = "HOTSPOT",
                     hotspotSsid = config.ssid,
                     hotspotPass = config.passphrase
@@ -160,16 +161,16 @@ fun ReceiveScreen(
                     deviceName = name,
                     hostIp = p2pGroup.goIpAddress,
                     port = PairingUtils.DEFAULT_PORT,
-                    sessionToken = "",
+                    sessionToken = viewModel.pairingToken,
                     transportType = "WIFI_DIRECT",
                     hotspotSsid = p2pGroup.groupName,
                     hotspotPass = p2pGroup.passphrase
                 )
                 else -> NfcPairingPayload(
                     deviceName = name,
-                    hostIp = viewModel.localIp ?: "127.0.0.1",
+                    hostIp = localIp ?: "127.0.0.1",
                     port = PairingUtils.DEFAULT_PORT,
-                    sessionToken = "",
+                    sessionToken = viewModel.pairingToken,
                     transportType = "LAN"
                 )
             }
@@ -228,7 +229,7 @@ fun ReceiveScreen(
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
             topBar = {
                 TopAppBar(
-                    title = { Text("Receive Files", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                    title = { Text(stringResource(R.string.receive_title), color = TextPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = {
                             viewModel.stopReceiver(force = true)
@@ -236,7 +237,7 @@ fun ReceiveScreen(
                         }) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.btn_back),
                                 tint = TextPrimary
                             )
                         }
@@ -262,11 +263,11 @@ fun ReceiveScreen(
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
-                                .background(if (viewModel.localIp != null) VerifiedAccent else TextSecondary, CircleShape)
+                                .background(if (localIp != null) VerifiedAccent else TextSecondary, CircleShape)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "IP: ${viewModel.localIp ?: "Offline"} • Port: 52737",
+                            text = "IP: ${localIp ?: "Offline"} • Port: 52737",
                             color = TextSecondary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
@@ -316,7 +317,7 @@ fun ReceiveScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Visible as \"$deviceName\"",
+                    text = stringResource(R.string.receive_visible_as, deviceName),
                     color = TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
@@ -324,9 +325,9 @@ fun ReceiveScreen(
 
                 Text(
                     text = when {
-                        isHotspotMode -> "Broadcasting direct peer-to-peer Wi-Fi hotspot"
+                        isHotspotMode -> stringResource(R.string.receive_hotspot_active_desc)
                         wifiDirectGroup != null -> "Wi-Fi Direct Group Active (${wifiDirectGroup!!.groupName})"
-                        else -> "Nearby senders can discover this device on the local network"
+                        else -> stringResource(R.string.receive_nearby_discovery)
                     },
                     color = TextSecondary,
                     fontSize = 12.sp,
@@ -360,7 +361,11 @@ fun ReceiveScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isHotspotMode) "Hotspot Mode Active (${hotspotConfig?.ssid ?: "Starting..."})" else "No Wi-Fi? Switch to Direct Hotspot",
+                        text = if (isHotspotMode) {
+                            "Hotspot Mode Active (${hotspotConfig?.ssid ?: "Starting..."})"
+                        } else {
+                            stringResource(R.string.receive_hotspot_fallback_prompt)
+                        },
                         color = if (isHotspotMode) accent else TextPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -464,7 +469,7 @@ fun ReceiveScreen(
                             ) {
                                 Image(
                                     bitmap = qrBitmap!!.asImageBitmap(),
-                                    contentDescription = "Pairing QR Code",
+                                    contentDescription = stringResource(R.string.receive_qr_content_desc),
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -477,7 +482,7 @@ fun ReceiveScreen(
                             ) {
                                 com.astron.app.ui.components.CosmicOrbitLoader(
                                     size = 80.dp,
-                                    message = "Generating pairing matrix..."
+                                    message = stringResource(R.string.receive_generating_qr)
                                 )
                             }
                         }
@@ -485,7 +490,7 @@ fun ReceiveScreen(
                         Spacer(modifier = Modifier.height(12.dp))
 
                         Text(
-                            text = "Scan to Pair Instantly",
+                            text = stringResource(R.string.receive_qr_scan_title),
                             color = accent,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -531,7 +536,8 @@ fun ReceiveScreen(
                 },
                 onDecline = {
                     viewModel.rejectIncomingTransfer()
-                }
+                },
+                securityCode = session?.securityCode
             )
         }
     }

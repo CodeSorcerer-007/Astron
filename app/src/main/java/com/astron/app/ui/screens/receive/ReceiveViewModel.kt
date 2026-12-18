@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.astron.app.core.model.SessionState
 import com.astron.app.core.model.TransferManifest
 import com.astron.app.core.model.TransferSession
+import com.astron.app.core.security.CryptoManager
 import com.astron.app.core.util.NetworkUtils
 import com.astron.app.core.util.PairingUtils
 import com.astron.app.core.util.QrCodeGenerator
@@ -60,12 +61,16 @@ class ReceiveViewModel @Inject constructor(
     private val _wifiDirectGroup = MutableStateFlow<WifiDirectState.GroupCreated?>(null)
     val wifiDirectGroup: StateFlow<WifiDirectState.GroupCreated?> = _wifiDirectGroup.asStateFlow()
 
-    val localIp: String?
-        get() = when {
-            _isHotspotMode.value -> hotspotConfig.value?.ipAddress ?: "192.168.43.1"
-            _wifiDirectGroup.value != null -> _wifiDirectGroup.value?.goIpAddress ?: "192.168.49.1"
-            else -> NetworkUtils.getLocalIpAddress()
-        }
+    private val _localIp = MutableStateFlow<String?>(null)
+    val localIp: StateFlow<String?> = _localIp.asStateFlow()
+
+    val pairingToken: String = CryptoManager.generateSessionToken(12)
+
+    private suspend fun resolveCurrentIp(): String? = when {
+        _isHotspotMode.value -> hotspotConfig.value?.ipAddress ?: "192.168.43.1"
+        _wifiDirectGroup.value != null -> _wifiDirectGroup.value?.goIpAddress ?: "192.168.49.1"
+        else -> withContext(Dispatchers.IO) { NetworkUtils.getLocalIpAddress() }
+    }
 
     init {
         generateQr()
@@ -155,42 +160,49 @@ class ReceiveViewModel @Inject constructor(
     }
 
     fun generateQr() {
-        val name = deviceName.value.ifBlank { NetworkUtils.getDefaultDeviceName() }
-        val ip = localIp ?: "127.0.0.1"
-        val config = hotspotConfig.value
-        val directGroup = _wifiDirectGroup.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val name = deviceName.value.ifBlank { NetworkUtils.getDefaultDeviceName() }
+            val resolvedIp = resolveCurrentIp()
+            _localIp.value = resolvedIp
+            val ip = resolvedIp ?: "127.0.0.1"
+            val config = hotspotConfig.value
+            val directGroup = _wifiDirectGroup.value
 
-        val payload = when {
-            _isHotspotMode.value && config != null -> {
-                PairingUtils.createPairingQr(
-                    name = name,
-                    ip = config.ipAddress,
-                    port = PairingUtils.DEFAULT_PORT,
-                    hotspotSsid = config.ssid,
-                    hotspotPass = config.passphrase
-                )
+            val payload = when {
+                _isHotspotMode.value && config != null -> {
+                    PairingUtils.createPairingQr(
+                        name = name,
+                        ip = config.ipAddress,
+                        port = PairingUtils.DEFAULT_PORT,
+                        hotspotSsid = config.ssid,
+                        hotspotPass = config.passphrase,
+                        pairingToken = pairingToken
+                    )
+                }
+                directGroup != null -> {
+                    PairingUtils.createPairingQr(
+                        name = name,
+                        ip = directGroup.goIpAddress,
+                        port = PairingUtils.DEFAULT_PORT,
+                        hotspotSsid = directGroup.groupName,
+                        hotspotPass = directGroup.passphrase,
+                        pairingToken = pairingToken
+                    )
+                }
+                else -> {
+                    PairingUtils.createPairingQr(
+                        name = name,
+                        ip = ip,
+                        port = PairingUtils.DEFAULT_PORT,
+                        pairingToken = pairingToken
+                    )
+                }
             }
-            directGroup != null -> {
-                PairingUtils.createPairingQr(
-                    name = name,
-                    ip = directGroup.goIpAddress,
-                    port = PairingUtils.DEFAULT_PORT,
-                    hotspotSsid = directGroup.groupName,
-                    hotspotPass = directGroup.passphrase
-                )
+            _qrBitmap.value = try {
+                QrCodeGenerator.generateQrBitmap(payload, size = 320)
+            } catch (_: Throwable) {
+                null
             }
-            else -> {
-                PairingUtils.createPairingQr(
-                    name = name,
-                    ip = ip,
-                    port = PairingUtils.DEFAULT_PORT
-                )
-            }
-        }
-        _qrBitmap.value = try {
-            QrCodeGenerator.generateQrBitmap(payload, size = 320)
-        } catch (_: Throwable) {
-            null
         }
     }
 

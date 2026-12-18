@@ -290,27 +290,27 @@ object AstronNotificationHelper {
         val contentText = "$actionText $peerName • $fileWord ($totalSizeStr)"
         val bigText = "All $fileWord ($totalSizeStr) successfully transferred with $peerName.\nTap to view in History or open downloads."
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setContentTitle(title)
-            .setContentText(contentText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
-            .setSmallIcon(R.drawable.ic_notification)
-            .apply {
-                if (brandLogo != null) setLargeIcon(brandLogo)
-            }
-            .setContentIntent(pendingHistory)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .addAction(android.R.drawable.ic_menu_recent_history, "View History", pendingHistory)
-            .apply {
-                if (!isSender) {
-                    addAction(android.R.drawable.ic_menu_view, "Open Files", pendingOpenFolder)
-                }
-            }
-            .build()
-
         try {
+            val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+                .setSmallIcon(R.drawable.ic_notification)
+                .apply {
+                    if (brandLogo != null) setLargeIcon(brandLogo)
+                }
+                .setContentIntent(pendingHistory)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .addAction(android.R.drawable.ic_menu_recent_history, "View History", pendingHistory)
+                .apply {
+                    if (!isSender) {
+                        addAction(android.R.drawable.ic_menu_view, "Open Files", pendingOpenFolder)
+                    }
+                }
+                .build()
+
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             notificationManager?.notify(NOTIFICATION_ID_COMPLETE, notification)
         } catch (t: Throwable) {
@@ -339,21 +339,21 @@ object AstronNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setContentTitle("Transfer Interrupted")
-            .setContentText("Transfer with $peerName stopped ($reason)")
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .bigText("The transfer session with $peerName was interrupted: $reason.\nTap to reopen Astron and resume.")
-            )
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentIntent(pendingHome)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .addAction(android.R.drawable.ic_menu_rotate, "Open Astron", pendingHome)
-            .build()
-
         try {
+            val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+                .setContentTitle("Transfer Interrupted")
+                .setContentText("Transfer with $peerName stopped ($reason)")
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .bigText("The transfer session with $peerName was interrupted: $reason.\nTap to reopen Astron and resume.")
+                )
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentIntent(pendingHome)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .addAction(android.R.drawable.ic_menu_rotate, "Open Astron", pendingHome)
+                .build()
+
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             notificationManager?.notify(NOTIFICATION_ID_FAILED, notification)
         } catch (t: Throwable) {
@@ -386,22 +386,22 @@ object AstronNotificationHelper {
         val fileWord = if (fileCount == 1) "1 file" else "$fileCount files"
         val totalSizeStr = NetworkUtils.formatBytes(totalBytes)
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setContentTitle("Incoming Transfer Request")
-            .setContentText("$senderName wants to send $fileWord ($totalSizeStr)")
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .bigText("$senderName is requesting to send $fileWord ($totalSizeStr) to your device.\nTap to accept or review.")
-            )
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentIntent(pendingReceive)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .addAction(android.R.drawable.ic_input_add, "Review Request", pendingReceive)
-            .build()
-
         try {
+            val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+                .setContentTitle("Incoming Transfer Request")
+                .setContentText("$senderName wants to send $fileWord ($totalSizeStr)")
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .bigText("$senderName is requesting to send $fileWord ($totalSizeStr) to your device.\nTap to accept or review.")
+                )
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentIntent(pendingReceive)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .addAction(android.R.drawable.ic_input_add, "Review Request", pendingReceive)
+                .build()
+
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             notificationManager?.notify(NOTIFICATION_ID_INCOMING, notification)
         } catch (t: Throwable) {

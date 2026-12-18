@@ -19,6 +19,8 @@ import org.junit.rules.TemporaryFolder
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 
 class WebDropIntegrationTest {
@@ -222,6 +224,8 @@ class WebDropIntegrationTest {
                     val body = reader.readText()
                     assertFalse("Must not statically claim E2EE Zero-Knowledge Active over plain HTTP", body.contains("E2EE Zero-Knowledge Active"))
                     assertTrue("Must dynamically inspect window.crypto.subtle", body.contains("window.crypto && window.crypto.subtle"))
+                    assertTrue("Web UI XHR upload handler must gate on 2xx HTTP status", body.contains("xhr.status >= 200 && xhr.status < 300"))
+                    assertTrue("Web UI upload handler must surface errors instead of claiming completion", body.contains("Upload failed"))
                 }
 
                 // 7. Test 404 for unknown path (with valid token)
@@ -239,6 +243,37 @@ class WebDropIntegrationTest {
         } finally {
             server.stopServer()
             serverJob.cancel()
+        }
+    }
+
+    @Test
+    fun testBindWithPortFallbackAdvancesPastBusyPort() {
+        val dummyContext = object : ContextWrapper(null) {
+            override fun getSystemService(name: String): Any? = null
+            override fun getApplicationContext(): android.content.Context = this
+            override fun getPackageName(): String = "com.astron.app"
+        }
+        val storage = StorageManager(dummyContext).apply { customDownloadDirectory = tempFolder.newFolder("webdrop_fb") }
+        val server = WebDropServer(dummyContext, storage)
+
+        val blocker = ServerSocket().apply {
+            reuseAddress = true
+            bind(InetSocketAddress(0))
+        }
+        val busyPort = blocker.localPort
+        try {
+            val bound = server.bindWithPortFallback(busyPort)
+            try {
+                assertTrue("Fallback port must advance past busy port $busyPort", bound.localPort > busyPort)
+                assertTrue(
+                    "Fallback port ${bound.localPort} must stay within configured fallback window",
+                    bound.localPort <= minOf(busyPort + WebDropServer.MAX_PORT_FALLBACK_OFFSET, 65535)
+                )
+            } finally {
+                bound.close()
+            }
+        } finally {
+            blocker.close()
         }
     }
 }

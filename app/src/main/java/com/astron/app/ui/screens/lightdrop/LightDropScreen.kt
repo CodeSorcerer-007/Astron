@@ -51,7 +51,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -59,11 +58,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.astron.app.R
 import com.astron.app.transport.lightdrop.OpticalDensity
 import com.astron.app.ui.components.CameraQrScanner
 import com.astron.app.ui.components.CosmicStarfield
@@ -71,6 +73,7 @@ import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
 import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
+import com.astron.app.ui.theme.CrimsonError
 import com.astron.app.ui.theme.EmeraldVerified
 import com.astron.app.ui.theme.SolarGold
 import com.astron.app.ui.theme.StellarViolet
@@ -90,7 +93,7 @@ fun LightDropScreen(
     sharedFiles: List<TransferItem> = emptyList(),
     viewModel: LightDropViewModel = hiltViewModel()
 ) {
-    val selectedTab by viewModel.selectedTab.collectAsState()
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val cameraPermissionState = rememberPermissionState(Manifest.permission.CAMERA)
     val accent = CosmicAccent
 
@@ -106,12 +109,12 @@ fun LightDropScreen(
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
             topBar = {
                 TopAppBar(
-                    title = { Text("Light Drop (Zero-Radio)", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                    title = { Text(stringResource(R.string.lightdrop_title), color = TextPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.btn_back),
                                 tint = TextPrimary
                             )
                         }
@@ -140,13 +143,13 @@ fun LightDropScreen(
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { viewModel.selectTab(0) },
-                        text = { Text("Transmit (Screen)", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
+                        text = { Text(stringResource(R.string.lightdrop_tab_transmit), fontWeight = FontWeight.Bold, fontSize = 13.sp) },
                         icon = { Icon(Icons.AutoMirrored.Filled.ScreenShare, contentDescription = "Transmit screen mode", modifier = Modifier.size(18.dp)) }
                     )
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { viewModel.selectTab(1) },
-                        text = { Text("Receive (Camera)", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
+                        text = { Text(stringResource(R.string.lightdrop_tab_receive), fontWeight = FontWeight.Bold, fontSize = 13.sp) },
                         icon = { Icon(Icons.Default.CameraAlt, contentDescription = "Receive camera mode", modifier = Modifier.size(18.dp)) }
                     )
                 }
@@ -194,7 +197,7 @@ fun CameraPermissionGate(onRequestPermission: () -> Unit) {
         }
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "Camera Access Required",
+            text = stringResource(R.string.lightdrop_camera_required),
             color = TextPrimary,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold
@@ -212,7 +215,7 @@ fun CameraPermissionGate(onRequestPermission: () -> Unit) {
             colors = ButtonDefaults.buttonColors(containerColor = CosmicCyan),
             shape = RoundedCornerShape(12.dp)
         ) {
-            Text("Grant Camera Access", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.lightdrop_grant_camera), color = Color.White, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -222,12 +225,13 @@ fun TransmitOpticalView(
     viewModel: LightDropViewModel,
     sharedFiles: List<TransferItem> = emptyList()
 ) {
-    val frames by viewModel.frames.collectAsState()
-    val currentFrameIndex by viewModel.currentFrameIndex.collectAsState()
-    val currentBitmap by viewModel.currentFrameBitmap.collectAsState()
-    val fps by viewModel.fps.collectAsState()
-    val density by viewModel.density.collectAsState()
-    val activeFileName by viewModel.activeFileName.collectAsState()
+    val frames by viewModel.frames.collectAsStateWithLifecycle()
+    val currentFrameIndex by viewModel.currentFrameIndex.collectAsStateWithLifecycle()
+    val currentBitmap by viewModel.currentFrameBitmap.collectAsStateWithLifecycle()
+    val fps by viewModel.fps.collectAsStateWithLifecycle()
+    val density by viewModel.density.collectAsStateWithLifecycle()
+    val activeFileName by viewModel.activeFileName.collectAsStateWithLifecycle()
+    val transmitError by viewModel.transmitError.collectAsStateWithLifecycle()
 
     val filePickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
@@ -263,11 +267,38 @@ fun TransmitOpticalView(
                 .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             Text(
-                text = "ZERO-RADIO MODE • AIR-GAPPED OPTICAL STREAM",
+                text = stringResource(R.string.lightdrop_zero_radio_badge),
                 color = StellarViolet,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             )
+        }
+
+        if (!transmitError.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CrimsonError.copy(alpha = 0.1f))
+                    .border(1.dp, CrimsonError.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = CrimsonError,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = transmitError!!,
+                    color = CrimsonError,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -290,7 +321,7 @@ fun TransmitOpticalView(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = activeFileName ?: "Select File to Stream",
+                text = activeFileName ?: stringResource(R.string.lightdrop_select_file),
                 color = TextPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -300,7 +331,7 @@ fun TransmitOpticalView(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Choose File",
+                text = stringResource(R.string.lightdrop_choose_file),
                 color = CosmicCyan,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
@@ -326,7 +357,7 @@ fun TransmitOpticalView(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Text("Generating optical frames...", color = TextSecondary, fontSize = 12.sp)
+                Text(stringResource(R.string.lightdrop_generating_frames), color = TextSecondary, fontSize = 12.sp)
             }
         }
 
@@ -342,7 +373,7 @@ fun TransmitOpticalView(
         Spacer(modifier = Modifier.height(2.dp))
 
         Text(
-            text = "Point receiver camera at this screen to capture frames",
+            text = stringResource(R.string.lightdrop_point_camera),
             color = TextSecondary,
             fontSize = 11.sp
         )
@@ -442,11 +473,11 @@ fun TransmitOpticalView(
 
 @Composable
 fun ReceiveOpticalView(viewModel: LightDropViewModel) {
-    val receivedFrames by viewModel.receivedFrames.collectAsState()
-    val totalExpected by viewModel.totalFramesExpected.collectAsState()
-    val completedFile by viewModel.completedFile.collectAsState()
-    val isShaVerified by viewModel.isShaVerified.collectAsState()
-    val verificationError by viewModel.verificationError.collectAsState()
+    val receivedFrames by viewModel.receivedFrames.collectAsStateWithLifecycle()
+    val totalExpected by viewModel.totalFramesExpected.collectAsStateWithLifecycle()
+    val completedFile by viewModel.completedFile.collectAsStateWithLifecycle()
+    val isShaVerified by viewModel.isShaVerified.collectAsStateWithLifecycle()
+    val verificationError by viewModel.verificationError.collectAsStateWithLifecycle()
     val missingFrames = remember(receivedFrames, totalExpected) { viewModel.getMissingFrames() }
 
     val progress = if (totalExpected > 0) {

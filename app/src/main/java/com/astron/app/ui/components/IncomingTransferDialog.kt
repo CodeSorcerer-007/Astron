@@ -23,18 +23,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.astron.app.R
 import com.astron.app.core.model.TransferManifest
 import com.astron.app.core.storage.StorageManager
 import com.astron.app.core.util.NetworkUtils
@@ -43,6 +48,8 @@ import com.astron.app.ui.theme.CosmicCyan
 import com.astron.app.ui.theme.CrimsonError
 import com.astron.app.ui.theme.ElectricBlue
 import com.astron.app.ui.theme.EmeraldVerified
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.SurfaceSubtle
 import com.astron.app.ui.theme.TextPrimary
@@ -52,17 +59,16 @@ import com.astron.app.ui.theme.TextSecondary
 fun IncomingTransferDialog(
     manifest: TransferManifest,
     onAccept: () -> Unit,
-    onDecline: () -> Unit
+    onDecline: () -> Unit,
+    securityCode: String? = null
 ) {
     val context = LocalContext.current
-    val availableStorageBytes = remember {
-        try {
-            StorageManager(context).getAvailableStorageBytes()
-        } catch (_: Throwable) {
-            null
+    val availableStorageBytes by produceState<Long?>(initialValue = null, key1 = context) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { StorageManager(context).getAvailableStorageBytes() }.getOrNull()
         }
     }
-    val hasInsufficientStorage = availableStorageBytes != null && availableStorageBytes < manifest.totalBytes
+    val hasInsufficientStorage = availableStorageBytes != null && availableStorageBytes!! < manifest.totalBytes
 
     Dialog(onDismissRequest = onDecline) {
         Box(
@@ -98,7 +104,7 @@ fun IncomingTransferDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "${manifest.senderDeviceName} wants to send:",
+                    text = stringResource(R.string.incoming_request_title, manifest.senderDeviceName),
                     color = TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
@@ -118,7 +124,7 @@ fun IncomingTransferDialog(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "${manifest.totalFiles} files",
+                            text = pluralStringResource(R.plurals.incoming_files_count, manifest.totalFiles, manifest.totalFiles),
                             color = CosmicCyan,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -133,7 +139,36 @@ fun IncomingTransferDialog(
                     }
                 }
 
-                if (availableStorageBytes != null) {
+                if (!securityCode.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(EmeraldVerified.copy(alpha = 0.1f))
+                            .border(1.dp, EmeraldVerified.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = stringResource(R.string.security_code_label, securityCode),
+                                color = EmeraldVerified,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = stringResource(R.string.security_code_hint),
+                                color = TextSecondary,
+                                fontSize = 10.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                availableStorageBytes?.let { freeBytes ->
                     Spacer(modifier = Modifier.height(12.dp))
                     if (hasInsufficientStorage) {
                         Box(
@@ -153,7 +188,7 @@ fun IncomingTransferDialog(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Low disk space: only ${NetworkUtils.formatBytes(availableStorageBytes)} available",
+                                    text = stringResource(R.string.incoming_low_storage, NetworkUtils.formatBytes(freeBytes)),
                                     color = CrimsonError,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -162,7 +197,7 @@ fun IncomingTransferDialog(
                         }
                     } else {
                         Text(
-                            text = "Free storage: ${NetworkUtils.formatBytes(availableStorageBytes)}",
+                            text = stringResource(R.string.incoming_free_storage, NetworkUtils.formatBytes(freeBytes)),
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
@@ -184,7 +219,7 @@ fun IncomingTransferDialog(
                         border = androidx.compose.foundation.BorderStroke(1.dp, BorderLight),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
                     ) {
-                        Text("Decline", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.btn_decline), fontWeight = FontWeight.SemiBold)
                     }
 
                     Button(
@@ -199,7 +234,7 @@ fun IncomingTransferDialog(
                         )
                     ) {
                         Text(
-                            text = if (hasInsufficientStorage) "Accept Anyway" else "Accept",
+                            text = stringResource(if (hasInsufficientStorage) R.string.btn_accept_anyway else R.string.btn_accept),
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )

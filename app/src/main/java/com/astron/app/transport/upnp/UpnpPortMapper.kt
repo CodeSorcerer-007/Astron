@@ -42,8 +42,10 @@ class UpnpPortMapper @Inject constructor(
             internalIp: String,
             internalPort: Int,
             externalPort: Int,
-            description: String = "Astron-Transfer"
+            description: String = "Astron-Transfer",
+            leaseDurationSecs: Int = 3600
         ): String {
+            val safeLease = leaseDurationSecs.coerceAtLeast(0)
             return """
                 <?xml version="1.0"?>
                 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
@@ -56,7 +58,7 @@ class UpnpPortMapper @Inject constructor(
                             <NewInternalClient>$internalIp</NewInternalClient>
                             <NewEnabled>1</NewEnabled>
                             <NewPortMappingDescription>$description</NewPortMappingDescription>
-                            <NewLeaseDuration>3600</NewLeaseDuration>
+                            <NewLeaseDuration>$safeLease</NewLeaseDuration>
                         </u:AddPortMapping>
                     </s:Body>
                 </s:Envelope>
@@ -146,7 +148,7 @@ class UpnpPortMapper @Inject constructor(
             }
 
             activeControlUrl = controlUrl
-            val soapBody = buildSoapAddPortMapping(localIp, port, port)
+            val soapBody = buildSoapAddPortMapping(localIp, port, port, leaseDurationSecs = leaseDurationSecs)
             val success = sendSoapRequest(controlUrl, "AddPortMapping", soapBody)
 
             if (success) {
@@ -185,11 +187,11 @@ class UpnpPortMapper @Inject constructor(
     }
 
     /**
-     * Broadcasts SSDP M-SEARCH packet to locate the router's IGD description XML.
+     * Broadcasts SSDP M-SEARCH packet to locate the router's IGD description XML,
+     * inspecting all responses within [DISCOVERY_TIMEOUT_MS] rather than aborting on the first non-IGD reply.
      */
     private fun discoverIgdControlUrl(): String? {
         val socket = DatagramSocket()
-        socket.soTimeout = DISCOVERY_TIMEOUT_MS
 
         val mSearch = "M-SEARCH * HTTP/1.1\r\n" +
                 "HOST: 239.255.255.250:1900\r\n" +
@@ -204,18 +206,33 @@ class UpnpPortMapper @Inject constructor(
             socket.send(packet)
             val receiveBuffer = ByteArray(2048)
             val responsePacket = DatagramPacket(receiveBuffer, receiveBuffer.size)
-            socket.receive(responsePacket)
+            val deadline = System.currentTimeMillis() + DISCOVERY_TIMEOUT_MS
+            val seenLocations = mutableSetOf<String>()
 
-            val response = String(responsePacket.data, 0, responsePacket.length, Charsets.UTF_8)
-            val locationLine = response.lines().firstOrNull { it.startsWith("LOCATION:", ignoreCase = true) }
-            val descUrl = locationLine?.substringAfter(":")?.trim() ?: return null
-
-            return parseControlUrlFromDescription(descUrl)
+            while (System.currentTimeMillis() < deadline) {
+                val remaining = (deadline - System.currentTimeMillis()).toInt().coerceAtLeast(1)
+                socket.soTimeout = remaining
+                try {
+                    socket.receive(responsePacket)
+                } catch (_: java.net.SocketTimeoutException) {
+                    break
+                }
+                val response = String(responsePacket.data, 0, responsePacket.length, Charsets.UTF_8)
+                val location = extractSsdpLocation(response) ?: continue
+                if (!seenLocations.add(location)) continue
+                parseControlUrlFromDescription(location)?.let { return it }
+            }
+            return null
         } catch (_: Exception) {
             return null
         } finally {
             socket.close()
         }
+    }
+
+    internal fun extractSsdpLocation(ssdpResponse: String): String? {
+        val line = ssdpResponse.lines().firstOrNull { it.trimStart().startsWith("LOCATION:", ignoreCase = true) }
+        return line?.substringAfter(":")?.trim()?.takeIf { it.isNotBlank() }
     }
 
     fun parseControlUrlFromDescription(descriptionUrl: String): String? {

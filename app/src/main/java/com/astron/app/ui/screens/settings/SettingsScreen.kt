@@ -48,11 +48,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,12 +73,14 @@ import com.astron.app.core.nfc.NfcManager
 import com.astron.app.core.util.LocalHapticEngine
 import com.astron.app.core.util.NetworkUtils
 import com.astron.app.data.PreferencesRepository
+import com.astron.app.transport.internet.InternetRelayTransport
 import com.astron.app.ui.components.AstronBrandMark
 import com.astron.app.ui.components.CosmicStarfield
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
 import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.CosmicCyan
+import com.astron.app.ui.theme.ErrorAccent
 import com.astron.app.ui.theme.LocalAstronColors
 import com.astron.app.ui.theme.SurfaceLight
 import com.astron.app.ui.theme.SurfaceSubtle
@@ -91,15 +93,16 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
-    val deviceName by viewModel.deviceName.collectAsState()
-    val transferPriority by viewModel.transferPriority.collectAsState()
-    val autoAccept by viewModel.autoAcceptTrusted.collectAsState()
-    val haptics by viewModel.hapticsEnabled.collectAsState()
-    val soundEnabled by viewModel.soundEnabled.collectAsState()
-    val darkMode by viewModel.darkMode.collectAsState()
-    val relayHost by viewModel.relayHost.collectAsState()
-    val relayPort by viewModel.relayPort.collectAsState()
-    val relayUseTls by viewModel.relayUseTls.collectAsState()
+    val deviceName by viewModel.deviceName.collectAsStateWithLifecycle()
+    val transferPriority by viewModel.transferPriority.collectAsStateWithLifecycle()
+    val autoAccept by viewModel.autoAcceptTrusted.collectAsStateWithLifecycle()
+    val haptics by viewModel.hapticsEnabled.collectAsStateWithLifecycle()
+    val soundEnabled by viewModel.soundEnabled.collectAsStateWithLifecycle()
+    val darkMode by viewModel.darkMode.collectAsStateWithLifecycle()
+    val relayHost by viewModel.relayHost.collectAsStateWithLifecycle()
+    val relayPort by viewModel.relayPort.collectAsStateWithLifecycle()
+    val relayUseTls by viewModel.relayUseTls.collectAsStateWithLifecycle()
+    val localIp by viewModel.localIpAddress.collectAsStateWithLifecycle()
 
     val isDark = LocalAstronColors.current.isDark
     val accent = CosmicAccent
@@ -122,8 +125,6 @@ fun SettingsScreen(
     var editRelayPort by remember { mutableStateOf(relayPort.toString()) }
     var editRelayUseTls by remember { mutableStateOf(relayUseTls) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
-
-    val localIp = NetworkUtils.getLocalIpAddress()
 
     Box(
         modifier = Modifier
@@ -162,7 +163,7 @@ fun SettingsScreen(
 
             // SECTION 1: DEVICE IDENTITY
             Text(
-                text = "Device Identity",
+                text = stringResource(R.string.settings_section_identity),
                 color = accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -185,7 +186,7 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Device Name", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.settings_device_name), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         deviceName,
@@ -203,7 +204,7 @@ fun SettingsScreen(
 
             // SECTION 2: TRANSFER PREFERENCES
             Text(
-                text = "Transfer Strategy",
+                text = stringResource(R.string.settings_section_strategy),
                 color = accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -224,7 +225,7 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Transfer Priority", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.settings_transfer_priority), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         transferPriority.title,
@@ -260,8 +261,8 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Auto-Accept Transfers", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Skip confirmation prompt for incoming transfers", color = TextSecondary, fontSize = 12.sp)
+                    Text(stringResource(R.string.settings_auto_accept), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.settings_auto_accept_sub), color = TextSecondary, fontSize = 12.sp)
                 }
                 Switch(
                     checked = autoAccept,
@@ -320,7 +321,7 @@ fun SettingsScreen(
 
             // SECTION 4: SYSTEM & FEEDBACK
             Text(
-                text = "Interaction",
+                text = stringResource(R.string.settings_section_interaction),
                 color = accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -348,8 +349,8 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Dark Theme", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Cosmic Obsidian high-contrast dark theme", color = TextSecondary, fontSize = 12.sp)
+                    Text(stringResource(R.string.settings_dark_theme), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.settings_dark_theme_sub), color = TextSecondary, fontSize = 12.sp)
                 }
                 Switch(
                     checked = darkMode,
@@ -380,8 +381,8 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Haptic Feedback", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Tactile vibrations on connect & completion", color = TextSecondary, fontSize = 12.sp)
+                    Text(stringResource(R.string.settings_haptic_feedback), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.settings_haptic_feedback_sub), color = TextSecondary, fontSize = 12.sp)
                 }
                 Switch(
                     checked = haptics,
@@ -412,8 +413,8 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Acoustic Chimes", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Audio cues on start, alert & completion", color = TextSecondary, fontSize = 12.sp)
+                    Text(stringResource(R.string.settings_acoustic_chimes), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.settings_acoustic_chimes_sub), color = TextSecondary, fontSize = 12.sp)
                 }
                 Switch(
                     checked = soundEnabled,
@@ -426,7 +427,7 @@ fun SettingsScreen(
 
             // SECTION 5: ADVANCED DIAGNOSTICS
             Text(
-                text = "Advanced",
+                text = stringResource(R.string.settings_section_advanced),
                 color = accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -440,15 +441,18 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .background(SurfaceLight)
                     .border(1.dp, BorderLight, RoundedCornerShape(16.dp))
-                    .clickable(role = Role.Button) { showDiagnosticsDialog = true }
+                    .clickable(role = Role.Button) {
+                        viewModel.refreshLocalIp()
+                        showDiagnosticsDialog = true
+                    }
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Connection Diagnostics", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.settings_diagnostics_title), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text("Inspect network interfaces, IP addresses & socket state", color = TextSecondary, fontSize = 12.sp)
+                    Text(stringResource(R.string.settings_diagnostics_sub), color = TextSecondary, fontSize = 12.sp)
                 }
                 Icon(Icons.Default.BugReport, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
             }
@@ -463,7 +467,7 @@ fun SettingsScreen(
                 AstronBrandMark(size = 48.dp)
                 Spacer(modifier = Modifier.height(10.dp))
                 Text("Astron v${BuildConfig.VERSION_NAME}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text("Local-First • Encrypted • Zero Cloud", color = TextSecondary, fontSize = 11.sp)
+                Text(stringResource(R.string.settings_footer_tagline), color = TextSecondary, fontSize = 11.sp)
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -473,6 +477,11 @@ fun SettingsScreen(
 
     // Relay Endpoint Dialog
     if (showRelayDialog) {
+        val trimmedRelayHost = editRelayHost.trim()
+        val nonLoopbackInsecure = !editRelayUseTls &&
+            trimmedRelayHost.isNotEmpty() &&
+            !InternetRelayTransport.isLoopbackHost(trimmedRelayHost)
+
         AlertDialog(
             onDismissRequest = { showRelayDialog = false },
             title = { Text(stringResource(R.string.settings_relay_dialog_title), color = TextPrimary) },
@@ -519,8 +528,8 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Use TLS (wss://)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Recommended for WAN relays", color = TextSecondary, fontSize = 11.sp)
+                            Text(stringResource(R.string.settings_relay_tls_label), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.settings_relay_tls_sub), color = TextSecondary, fontSize = 11.sp)
                         }
                         Switch(
                             checked = editRelayUseTls,
@@ -528,14 +537,23 @@ fun SettingsScreen(
                             colors = switchColors
                         )
                     }
+                    if (nonLoopbackInsecure) {
+                        Text(
+                            text = stringResource(R.string.settings_relay_tls_required_error),
+                            color = ErrorAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
+                    enabled = !nonLoopbackInsecure,
                     onClick = {
                         val parsedPort = editRelayPort.toIntOrNull()?.coerceIn(1, 65535)
                             ?: PreferencesRepository.DEFAULT_RELAY_PORT
-                        viewModel.updateRelayEndpoint(editRelayHost.trim(), parsedPort, editRelayUseTls)
+                        viewModel.updateRelayEndpoint(trimmedRelayHost, parsedPort, editRelayUseTls)
                         showRelayDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = CosmicCyan, contentColor = Color.White)
@@ -566,7 +584,7 @@ fun SettingsScreen(
     if (showNameDialog) {
         AlertDialog(
             onDismissRequest = { showNameDialog = false },
-            title = { Text("Device Name", color = TextPrimary) },
+            title = { Text(stringResource(R.string.settings_device_name), color = TextPrimary) },
             text = {
                 OutlinedTextField(
                     value = editNameText,
@@ -590,12 +608,12 @@ fun SettingsScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = CosmicCyan, contentColor = Color.White)
                 ) {
-                    Text("Save", color = Color.White)
+                    Text(stringResource(R.string.btn_save), color = Color.White)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showNameDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text(stringResource(R.string.btn_cancel), color = TextSecondary)
                 }
             },
             containerColor = SurfaceLight
@@ -606,7 +624,7 @@ fun SettingsScreen(
     if (showPriorityDialog) {
         AlertDialog(
             onDismissRequest = { showPriorityDialog = false },
-            title = { Text("Transfer Priority Mode", color = TextPrimary) },
+            title = { Text(stringResource(R.string.settings_transfer_priority_mode), color = TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TransferPriority.entries.forEach { priority ->
@@ -653,7 +671,7 @@ fun SettingsScreen(
         }
         AlertDialog(
             onDismissRequest = { showDiagnosticsDialog = false },
-            title = { Text("Connection Diagnostics", color = TextPrimary) },
+            title = { Text(stringResource(R.string.settings_diagnostics_title), color = TextPrimary) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     com.astron.app.ui.screens.home.components.LiveDiagnosticsList(

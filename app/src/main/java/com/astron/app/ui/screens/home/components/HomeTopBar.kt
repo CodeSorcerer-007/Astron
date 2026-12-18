@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.astron.app.R
 import com.astron.app.core.util.LocalHapticEngine
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.ErrorAccent
@@ -104,7 +106,7 @@ fun HomeTopBar(
             }) {
                 Icon(
                     imageVector = Icons.Default.FolderOpen,
-                    contentDescription = "Built-in File Explorer",
+                    contentDescription = stringResource(R.string.nav_file_browser_desc),
                     tint = TextSecondary
                 )
             }
@@ -114,7 +116,7 @@ fun HomeTopBar(
             }) {
                 Icon(
                     imageVector = Icons.Default.History,
-                    contentDescription = "Transfer History",
+                    contentDescription = stringResource(R.string.nav_history_desc),
                     tint = TextSecondary
                 )
             }
@@ -124,7 +126,7 @@ fun HomeTopBar(
             }) {
                 Icon(
                     imageVector = Icons.Default.Settings,
-                    contentDescription = "Settings",
+                    contentDescription = stringResource(R.string.nav_settings),
                     tint = TextSecondary
                 )
             }

@@ -15,12 +15,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -65,12 +65,12 @@ fun HomeScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    val deviceName by viewModel.deviceName.collectAsState()
-    val historyList by viewModel.recentTransfers.collectAsState()
-    val localIp by viewModel.localIpAddress.collectAsState()
-    val storageInfo by viewModel.storageInfo.collectAsState()
-    val latestFile by viewModel.latestReceivedFile.collectAsState()
-    val interruptedSessions by viewModel.interruptedSessions.collectAsState()
+    val deviceName by viewModel.deviceName.collectAsStateWithLifecycle()
+    val historyList by viewModel.recentTransfers.collectAsStateWithLifecycle()
+    val localIp by viewModel.localIpAddress.collectAsStateWithLifecycle()
+    val storageInfo by viewModel.storageInfo.collectAsStateWithLifecycle()
+    val latestFile by viewModel.latestReceivedFile.collectAsStateWithLifecycle()
+    val interruptedSessions by viewModel.interruptedSessions.collectAsStateWithLifecycle()
 
     var showAppPickerSheet by remember { mutableStateOf(false) }
     var showDiagnosticsSheet by remember { mutableStateOf(false) }

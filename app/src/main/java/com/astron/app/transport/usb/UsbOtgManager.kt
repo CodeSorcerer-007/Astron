@@ -97,13 +97,17 @@ class UsbOtgManager @Inject constructor(
     fun scanMountedUsbDrives(): List<UsbDriveInfo> {
         val drives = mutableListOf<UsbDriveInfo>()
         try {
-            // 1. Check external files dirs provided by Android OS
+            val canonicalSeen = mutableSetOf<String>()
+
+            // 1. Check external files dirs provided by Android OS for mounted removable USB volumes
             val externalDirs = context.getExternalFilesDirs(null)
             for (dir in externalDirs) {
                 if (dir == null) continue
                 try {
                     val isRemovable = Environment.isExternalStorageRemovable(dir)
-                    if (isRemovable) {
+                    if (isRemovable && dir.canWrite()) {
+                        val canonical = dir.canonicalPath
+                        if (!canonicalSeen.add(canonical)) continue
                         val stat = StatFs(dir.path)
                         val total = stat.totalBytes
                         val free = stat.availableBytes
@@ -115,7 +119,7 @@ class UsbOtgManager @Inject constructor(
                                 path = dir.absolutePath,
                                 totalSpaceBytes = total,
                                 freeSpaceBytes = free,
-                                isWritable = dir.canWrite()
+                                isWritable = true
                             )
                         )
                     }
@@ -124,40 +128,62 @@ class UsbOtgManager @Inject constructor(
                 }
             }
 
-            // 2. Cross-reference with UsbManager device list
-            usbManager?.deviceList?.values?.forEach { usbDevice ->
-                val isMassStorage = isMassStorageDevice(usbDevice)
-                if (isMassStorage && drives.none { it.id.contains(usbDevice.deviceName) }) {
-                    val devName = usbDevice.productName ?: usbDevice.deviceName
-
-                    // If physical device is detected but not in externalDirs, provide app-scoped storage path
-                    val appScopedDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                    val otgFolder = File(appScopedDir ?: context.filesDir, "USB_OTG_Import")
-                    otgFolder.mkdirs()
-                    val otgStat = StatFs(otgFolder.path)
-
-                    drives.add(
-                        UsbDriveInfo(
-                            id = "usb_dev_${usbDevice.deviceId}",
-                            name = devName,
-                            path = otgFolder.absolutePath,
-                            totalSpaceBytes = otgStat.totalBytes,
-                            freeSpaceBytes = otgStat.availableBytes,
-                            isWritable = otgFolder.canWrite()
-                        )
-                    )
+            // 2. Check OS StorageVolumes on Android 11+ (API 30+) for genuinely mounted removable USB storage
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val osStorageManager = context.getSystemService(Context.STORAGE_SERVICE) as? android.os.storage.StorageManager
+                osStorageManager?.storageVolumes?.forEach { volume ->
+                    try {
+                        val dir = volume.directory
+                        if (volume.isRemovable && volume.state == Environment.MEDIA_MOUNTED && dir != null && dir.canWrite()) {
+                            val canonical = dir.canonicalPath
+                            if (canonicalSeen.add(canonical)) {
+                                val stat = StatFs(dir.path)
+                                val label = volume.getDescription(context)?.takeIf { it.isNotBlank() } ?: "USB Storage"
+                                drives.add(
+                                    UsbDriveInfo(
+                                        id = "usb_vol_${canonical.hashCode()}",
+                                        name = label,
+                                        path = dir.absolutePath,
+                                        totalSpaceBytes = stat.totalBytes,
+                                        freeSpaceBytes = stat.availableBytes,
+                                        isWritable = true
+                                    )
+                                )
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Error inspecting StorageVolume: ${t.message}")
+                    }
                 }
             }
+
+            // 3. Report unmounted USB mass-storage devices honestly without falling back to phone internal storage
+            val unmountedNames = mutableListOf<String>()
+            usbManager?.deviceList?.values?.forEach { usbDevice ->
+                if (isMassStorageDevice(usbDevice) && drives.isEmpty()) {
+                    unmountedNames.add(usbDevice.productName ?: usbDevice.deviceName)
+                }
+            }
+
+            _attachedDrives.value = drives
+            if (drives.isNotEmpty()) {
+                _otgState.value = UsbOtgState.Connected(drives.first())
+            } else if (unmountedNames.isNotEmpty()) {
+                val label = unmountedNames.first()
+                Log.w(TAG, "USB mass-storage device '$label' is attached but not mounted as removable Android storage")
+                _otgState.value = UsbOtgState.Error(
+                    "USB drive '$label' detected, but no mounted OS USB volume is writable yet"
+                )
+            } else {
+                _otgState.value = UsbOtgState.Disconnected
+            }
+            return drives
         } catch (e: Exception) {
             Log.w(TAG, "Error scanning USB drives", e)
         }
 
         _attachedDrives.value = drives
-        if (drives.isNotEmpty()) {
-            _otgState.value = UsbOtgState.Connected(drives.first())
-        } else {
-            _otgState.value = UsbOtgState.Disconnected
-        }
+        _otgState.value = UsbOtgState.Disconnected
         return drives
     }
 
@@ -256,24 +282,41 @@ class UsbOtgManager @Inject constructor(
                 }
                 val sanitizedName = CryptoManager.sanitizeFilename(item.name)
                 val targetFile = File(destinationFolder, sanitizedName)
+                val stagingFile = File(destinationFolder, "$sanitizedName.astron_tmp")
+                if (stagingFile.exists()) stagingFile.delete()
 
                 val buffer = ByteArray(OTG_BUFFER_SIZE)
                 var bytesRead: Int
+                var fileWritten = 0L
 
                 inStream.use { input ->
-                    RandomAccessFile(targetFile, "rw").use { output ->
-                        output.setLength(0) // truncate
+                    RandomAccessFile(stagingFile, "rw").use { output ->
+                        output.setLength(0)
                         while (input.read(buffer).also { bytesRead = it } != -1) {
                             if (isCancelled()) break
                             output.write(buffer, 0, bytesRead)
+                            fileWritten += bytesRead
                             overallTransferred += bytesRead
                             onProgress(overallTransferred, totalBytes, item.name)
                         }
                     }
                 }
 
-                if (!isCancelled()) {
+                if (!isCancelled() && (item.size <= 0L || fileWritten == item.size)) {
+                    if (targetFile.exists()) targetFile.delete()
+                    val promoted = stagingFile.renameTo(targetFile) || run {
+                        stagingFile.copyTo(targetFile, overwrite = true)
+                        stagingFile.delete()
+                        true
+                    }
+                    if (!promoted) {
+                        stagingFile.delete()
+                        return@withContext false
+                    }
                     onFileCompleted(item.id)
+                } else {
+                    stagingFile.delete()
+                    return@withContext false
                 }
             }
 

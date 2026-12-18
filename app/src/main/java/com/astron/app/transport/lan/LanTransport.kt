@@ -366,7 +366,8 @@ class LanTransport(
         onProgress: (transferredBytes: Long, totalBytes: Long, activeFileName: String) -> Unit,
         onFileVerified: (fileId: String) -> Unit,
         isCancelled: () -> Boolean,
-        awaitUnpause: suspend () -> Unit = {}
+        awaitUnpause: suspend () -> Unit = {},
+        onSecurityCodeDerived: ((sessionId: String, sasCode: String) -> Unit)? = null
     ): Boolean = withContext(Dispatchers.IO) {
         val chunkSize = getChunkBufferSize(priority)
         val totalTransferred = AtomicLong(0L)
@@ -438,6 +439,10 @@ class LanTransport(
 
             // Dynamically scale chunk buffer size based on real-time RTT
             val dynamicChunkSize = calculateDynamicChunkSize(rttMs, priority)
+            onSecurityCodeDerived?.invoke(
+                manifest.sessionId,
+                CryptoManager.computeSessionSas(sessionKey, manifest.sessionId)
+            )
             Log.d(TAG, "Dynamic chunk size adapted to ${dynamicChunkSize / 1024} KB (RTT=${rttMs}ms, priority=$priority)")
 
             // 2. Send AES-256-GCM Encrypted Manifest JSON (protects filenames & hashes on LAN)
@@ -731,7 +736,8 @@ class LanTransport(
         onTransferFailed: ((sessionId: String, error: String) -> Unit)? = null,
         isCancelled: () -> Boolean,
         awaitUnpause: suspend () -> Unit = {},
-        onServerListening: ((port: Int) -> Unit)? = null
+        onServerListening: ((port: Int) -> Unit)? = null,
+        onSecurityCodeDerived: ((sessionId: String, sasCode: String) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
         val chunkSize = getChunkBufferSize(priority)
         try {
@@ -771,7 +777,8 @@ class LanTransport(
                                 onTransferCompleted,
                                 onTransferFailed,
                                 isCancelled,
-                                awaitUnpause
+                                awaitUnpause,
+                                onSecurityCodeDerived
                             )
                         } finally {
                             connectionSemaphore.release()
@@ -799,7 +806,8 @@ class LanTransport(
         onTransferCompleted: ((sessionId: String) -> Unit)? = null,
         onTransferFailed: ((sessionId: String, error: String) -> Unit)? = null,
         isCancelled: () -> Boolean,
-        awaitUnpause: suspend () -> Unit = {}
+        awaitUnpause: suspend () -> Unit = {},
+        onSecurityCodeDerived: ((sessionId: String, sasCode: String) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
         var currentWriteSession: StorageManager.FileWriteSession? = null
         var manifest: TransferManifest? = null
@@ -868,6 +876,10 @@ class LanTransport(
                 return@withContext
             }
             manifest = parsedManifest
+            onSecurityCodeDerived?.invoke(
+                parsedManifest.sessionId,
+                CryptoManager.computeSessionSas(sessionKey, parsedManifest.sessionId)
+            )
 
             // Ask user for approval if not already approved (bounded & TTL-scoped)
             val approvalKey = sessionApprovalKey(parsedManifest.sessionId, parsedManifest.senderDeviceId)
@@ -978,7 +990,7 @@ class LanTransport(
                         val staging = currentStagingFile
                         val finalTarget = currentFinalFile
                         if (staging != null && finalTarget != null) {
-                            // Mandatory cryptographic SHA-256 verification before atomic commit
+                            // Mandatory cryptographic SHA-256 verification before atomic commit (fail closed on missing hash)
                             val expectedSha = currentItem?.checksumSha256
                             val isVerified = if (!expectedSha.isNullOrBlank()) {
                                 val actualSha = CryptoManager.computeSha256(staging.inputStream())
@@ -986,12 +998,12 @@ class LanTransport(
                             } else {
                                 false
                             }
-                            if (!expectedSha.isNullOrBlank() && !isVerified) {
+                            if (!isVerified) {
                                 staging.delete()
                                 onFileCompleted(fileId, finalTarget, false)
                             } else {
                                 val committed = storageManager.commitStagingFile(staging, finalTarget)
-                                onFileCompleted(fileId, committed, isVerified)
+                                onFileCompleted(fileId, committed, true)
                             }
                         }
                         currentStagingFile = null

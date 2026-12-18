@@ -73,9 +73,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -94,7 +95,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.createBitmap
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.astron.app.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.astron.app.core.model.TransferItem
 import com.astron.app.core.permissions.PermissionManager
 import com.astron.app.core.util.AppFileManager
@@ -115,7 +120,7 @@ fun FileBrowserScreen(
 ) {
     val context = LocalContext.current
     val hapticEngine = com.astron.app.core.util.LocalHapticEngine.current
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showSortMenu by remember { mutableStateOf(false) }
 
     var hasStoragePerm by remember {
@@ -157,16 +162,16 @@ fun FileBrowserScreen(
             topBar = {
                 TopAppBar(
                     title = {
-                        Text("Select Files", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.file_browser_title), fontWeight = FontWeight.Bold)
                     },
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
-                            Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.btn_back))
                         }
                     },
                     actions = {
                         IconButton(onClick = { safDocumentLauncher.launch(arrayOf("*/*")) }) {
-                            Icon(imageVector = Icons.Default.FolderOpen, contentDescription = "Browse System Files")
+                            Icon(imageVector = Icons.Default.FolderOpen, contentDescription = stringResource(R.string.file_browser_browse_system))
                         }
                         IconButton(onClick = { showSortMenu = true }) {
                             Icon(imageVector = Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
@@ -344,7 +349,7 @@ fun FileBrowserScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Showing selected photos/videos only",
+                        text = stringResource(R.string.file_browser_partial_access),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.weight(1f)
@@ -354,7 +359,7 @@ fun FileBrowserScreen(
                             permissionLauncher.launch(PermissionManager.getStoragePermissions().toTypedArray())
                         }
                     ) {
-                        Text("Allow More", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.file_browser_allow_more), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -381,14 +386,14 @@ fun FileBrowserScreen(
                         },
                         enabled = uiState.items.isNotEmpty()
                     ) {
-                        Text("Select All", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.btn_select_all), style = MaterialTheme.typography.labelMedium)
                     }
                     if (uiState.totalSelectedCount > 0) {
                         TextButton(onClick = {
                             hapticEngine?.click()
                             viewModel.clearSelection()
                         }) {
-                            Text("Clear", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                            Text(stringResource(R.string.btn_clear), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -399,7 +404,7 @@ fun FileBrowserScreen(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     com.astron.app.ui.components.CosmicOrbitLoader(
                         size = 84.dp,
-                        message = "Indexing cosmic files..."
+                        message = stringResource(R.string.file_browser_indexing)
                     )
                 }
             } else if (uiState.items.isEmpty()) {
@@ -410,14 +415,14 @@ fun FileBrowserScreen(
                             verticalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                text = "Permission Required",
+                                text = stringResource(R.string.file_browser_permission_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Astron requires storage and media access to show and transfer your files, photos, videos, and music.",
+                                text = stringResource(R.string.file_browser_permission_body),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -431,7 +436,7 @@ fun FileBrowserScreen(
                                 },
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text("Grant Permission", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.btn_grant_permission), fontWeight = FontWeight.Bold)
                             }
                         }
                     } else {
@@ -440,7 +445,7 @@ fun FileBrowserScreen(
                             verticalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                text = "No files found in this category",
+                                text = stringResource(R.string.file_browser_no_files),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -448,7 +453,7 @@ fun FileBrowserScreen(
                             if (uiState.selectedCategory == FileCategory.DOCS || uiState.selectedCategory == FileCategory.DOWNLOADS) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Android Scoped Storage may hide documents created by other apps.",
+                                    text = stringResource(R.string.file_browser_scoped_hint),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -458,7 +463,7 @@ fun FileBrowserScreen(
                                     onClick = { safDocumentLauncher.launch(arrayOf("*/*")) },
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
-                                    Text("Browse System Files", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.file_browser_browse_system), fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -655,21 +660,29 @@ private fun FileListCard(
         ) {
             // Category or Real App Icon
             val context = LocalContext.current
-            val appIconBitmap = remember(item.packageName) {
-                if (item.isAppPackage && !item.packageName.isNullOrBlank()) {
-                    try {
-                        val drawable = context.packageManager.getApplicationIcon(item.packageName)
-                        val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 96
-                        val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 96
-                        val bmp = createBitmap(w, h)
-                        val canvas = android.graphics.Canvas(bmp)
-                        drawable.setBounds(0, 0, canvas.width, canvas.height)
-                        drawable.draw(canvas)
-                        bmp
-                    } catch (_: Throwable) {
-                        null
+            val appIconBitmap by produceState<android.graphics.Bitmap?>(
+                initialValue = null,
+                key1 = item.packageName,
+                key2 = item.isAppPackage
+            ) {
+                value = if (item.isAppPackage && !item.packageName.isNullOrBlank()) {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            val drawable = context.packageManager.getApplicationIcon(item.packageName)
+                            val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 96
+                            val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 96
+                            val bmp = createBitmap(w, h)
+                            val canvas = android.graphics.Canvas(bmp)
+                            drawable.setBounds(0, 0, canvas.width, canvas.height)
+                            drawable.draw(canvas)
+                            bmp
+                        } catch (_: Throwable) {
+                            null
+                        }
                     }
-                } else null
+                } else {
+                    null
+                }
             }
 
             Surface(
@@ -678,9 +691,10 @@ private fun FileListCard(
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (appIconBitmap != null) {
+                    val iconBitmap = appIconBitmap
+                    if (iconBitmap != null) {
                         androidx.compose.foundation.Image(
-                            bitmap = appIconBitmap.asImageBitmap(),
+                            bitmap = iconBitmap.asImageBitmap(),
                             contentDescription = item.name,
                             modifier = Modifier
                                 .size(36.dp)

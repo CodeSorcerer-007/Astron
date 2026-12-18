@@ -25,6 +25,25 @@ class UpnpPortMapperTest {
         assertTrue(xml.contains("<NewInternalClient>192.168.1.100</NewInternalClient>"))
         assertTrue(xml.contains("<NewProtocol>TCP</NewProtocol>"))
         assertTrue(xml.contains("<NewPortMappingDescription>Astron-Unit-Test</NewPortMappingDescription>"))
+        assertTrue(xml.contains("<NewLeaseDuration>3600</NewLeaseDuration>"))
+    }
+
+    @Test
+    fun testBuildSoapAddPortMappingCustomLeaseAndExtractSsdpLocation() {
+        val customXml = UpnpPortMapper.buildSoapAddPortMapping(
+            internalIp = "10.0.0.5",
+            internalPort = 52737,
+            externalPort = 52737,
+            leaseDurationSecs = 7200
+        )
+        assertTrue(customXml.contains("<NewLeaseDuration>7200</NewLeaseDuration>"))
+
+        val ssdpReply = "HTTP/1.1 200 OK\r\n" +
+            "CACHE-CONTROL: max-age=1800\r\n" +
+            "  location:  http://192.168.1.1:49152/IGD.xml  \r\n" +
+            "ST: urn:schemas-upnp-org:service:WANIPConnection:1\r\n\r\n"
+        val mapper = UpnpPortMapper(object : android.content.ContextWrapper(null) {})
+        assertEquals("http://192.168.1.1:49152/IGD.xml", mapper.extractSsdpLocation(ssdpReply))
     }
 
     @Test

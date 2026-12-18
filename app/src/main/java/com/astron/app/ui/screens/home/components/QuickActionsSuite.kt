@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.astron.app.R
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CosmicAccent
 import com.astron.app.ui.theme.ElectricBlue
@@ -91,7 +93,7 @@ fun QuickActionsSuite(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Apps",
+                text = stringResource(R.string.home_apps_title),
                 color = TextPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -99,7 +101,7 @@ fun QuickActionsSuite(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "APK & Bundles",
+                text = stringResource(R.string.home_apps_sub),
                 color = TextSecondary,
                 fontSize = 10.sp,
                 maxLines = 1,
@@ -138,7 +140,7 @@ fun QuickActionsSuite(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Web Drop",
+                text = stringResource(R.string.home_webdrop_title),
                 color = TextPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -146,7 +148,7 @@ fun QuickActionsSuite(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Browser Share",
+                text = stringResource(R.string.home_webdrop_sub),
                 color = TextSecondary,
                 fontSize = 10.sp,
                 maxLines = 1,
@@ -185,7 +187,7 @@ fun QuickActionsSuite(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Light Drop",
+                text = stringResource(R.string.home_lightdrop_title),
                 color = TextPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -193,7 +195,7 @@ fun QuickActionsSuite(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Optical Air-Gap",
+                text = stringResource(R.string.home_lightdrop_sub),
                 color = TextSecondary,
                 fontSize = 10.sp,
                 maxLines = 1,

@@ -99,6 +99,7 @@ data class PeerDevice(
     val signalStrength: Int = 95,
     val hotspotSsid: String? = null,
     val hotspotPass: String? = null,
+    val pairingToken: String? = null,
     val lastSeen: Long = System.currentTimeMillis()
 )
 
@@ -153,6 +154,7 @@ data class TransferSession(
     val currentItemName: String = "",
     val state: SessionState = SessionState.IDLE,
     val verifiedFilesCount: Int = 0,
+    val securityCode: String? = null,
     val errorMessage: String? = null
 ) {
     val progress: Float

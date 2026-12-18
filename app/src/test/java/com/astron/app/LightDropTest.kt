@@ -12,7 +12,9 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.util.Base64
 import java.util.zip.CRC32
@@ -174,5 +176,40 @@ class LightDropTest {
         val session = LightDropManager.ReceiverSession(808, frames.size)
         session.addFrame(parsed!!)
         assertEquals("document_confidential.pdf", session.detectedFileName)
+    }
+
+    @Test
+    fun testParseFrameAndSessionRejectOutOfRangeIndexAndZeroTotal() {
+        assertNull(lightDropManager.parseFrame("ASTL:1:101:0:0:100:AQ==")) // totalFrames <= 0
+        assertNull(lightDropManager.parseFrame("ASTL:1:101:-1:2:100:AQ==")) // negative index
+        assertNull(lightDropManager.parseFrame("ASTL:1:101:2:2:100:AQ==")) // frameIndex >= totalFrames
+
+        val payload = "Bounds Check Payload".toByteArray(Charsets.UTF_8)
+        val validFrame = lightDropManager.encodeBytesToFrames(payload, sessionId = 909).first()
+        val forgedOutOfBounds = validFrame.copy(frameIndex = validFrame.totalFrames + 5)
+        val session = LightDropManager.ReceiverSession(909, validFrame.totalFrames)
+        assertFalse(session.addFrame(forgedOutOfBounds))
+        assertEquals(0, session.receivedCount)
+    }
+
+    @Test
+    fun testEncodeStreamRejectsPayloadsOver5MbWithoutFullBuffering() {
+        val oversizelen = LightDropManager.MAX_OPTICAL_FILE_SIZE + 1024L
+        val fakeOversizedStream = object : InputStream() {
+            private var remaining = oversizelen
+            override fun read(): Int = if (remaining-- > 0) 0 else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (remaining <= 0) return -1
+                val chunk = minOf(len.toLong(), remaining).toInt()
+                remaining -= chunk
+                return chunk
+            }
+        }
+        try {
+            lightDropManager.encodeStreamToFrames(fakeOversizedStream, fileName = "too_big.bin")
+            fail("Expected IllegalArgumentException when stream exceeds 5 MB")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message?.contains("exceeds optical transfer limit") == true)
+        }
     }
 }

@@ -41,10 +41,20 @@ android {
     buildTypes {
         release {
             val releaseSigning = signingConfigs.getByName("release")
-            signingConfig = if (releaseSigning.storeFile != null) {
-                releaseSigning
-            } else {
-                signingConfigs.getByName("debug")
+            val allowUnsignedRelease = providers.gradleProperty("astron.allowUnsignedRelease")
+                .map { it.toBoolean() }
+                .getOrElse(false)
+            val requestingReleaseBuild = gradle.startParameter.taskNames.any {
+                it.contains("release", ignoreCase = true)
+            }
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            } else if (!allowUnsignedRelease && requestingReleaseBuild) {
+                throw org.gradle.api.GradleException(
+                    "Release signing credentials are missing. Provide ASTRON_KEYSTORE_PATH / " +
+                        "ASTRON_KEYSTORE_PASSWORD / ASTRON_KEY_ALIAS / ASTRON_KEY_PASSWORD " +
+                        "(or pass -Pastron.allowUnsignedRelease=true for unsigned CI verification)."
+                )
             }
             isMinifyEnabled = true
             isShrinkResources = true
@@ -136,11 +146,6 @@ dependencies {
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
 
-  // Navigation
-  implementation(libs.androidx.navigation3.ui)
-  implementation(libs.androidx.navigation3.runtime)
-  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
-
   // Dependency Injection (Hilt)
   implementation(libs.hilt.android)
   ksp(libs.hilt.compiler)
@@ -154,9 +159,6 @@ dependencies {
   implementation(libs.androidx.room.ktx)
   ksp(libs.androidx.room.compiler)
 
-  // WorkManager — scheduled & auto-backup transfers
-  implementation(libs.androidx.work.runtime.ktx)
-
   // Coil — image thumbnails & previews
   implementation(libs.coil.compose)
   implementation(libs.coil.video)
@@ -165,9 +167,6 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.ui)
 
-  // Ktor — internet relay transport
-  implementation(libs.ktor.client.android)
-  implementation(libs.ktor.client.websockets)
-  implementation(libs.ktor.client.content.negotiation)
-  implementation(libs.ktor.serialization.kotlinx.json)
+  // OkHttp — internet relay WebSocket transport
+  implementation(libs.okhttp)
 }

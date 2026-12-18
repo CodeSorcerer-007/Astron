@@ -6,6 +6,7 @@ import androidx.core.net.toUri
 import com.astron.app.core.model.TransferItem
 import com.astron.app.core.security.CryptoManager
 import com.astron.app.core.storage.StorageManager
+import com.astron.app.core.util.AstronLog
 import com.astron.app.core.util.NetworkUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,6 +19,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.BindException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -46,6 +48,7 @@ class WebDropServer(
     companion object {
         const val TAG = "WebDropServer"
         const val DEFAULT_PORT = 8080
+        const val MAX_PORT_FALLBACK_OFFSET = 15
         const val MAX_UPLOAD_BYTES = 10L * 1024 * 1024 * 1024 // 10 GB
 
         private val jsonSerializer = Json
@@ -118,15 +121,12 @@ class WebDropServer(
         }
 
         try {
-            serverSocket = ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(port))
-            }
+            serverSocket = bindWithPortFallback(port)
             isRunning = true
             activeDisplayUrl = displayUrl
             stopActiveCallback = { stopServer() }
             onServerReady()
-            Log.d(TAG, "WebDrop server listening at: ${displayUrl ?: "127.0.0.1:$actualPort"}")
+            AstronLog.d(TAG, "WebDrop server listening on port $actualPort")
 
             while (isRunning) {
                 val client = try {
@@ -147,9 +147,35 @@ class WebDropServer(
         }
     }
 
+    internal fun bindWithPortFallback(requestedPort: Int): ServerSocket {
+        if (requestedPort == 0) {
+            return ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(0))
+            }
+        }
+        val maxPort = minOf(requestedPort + MAX_PORT_FALLBACK_OFFSET, 65535)
+        var lastError: BindException? = null
+        for (candidate in requestedPort..maxPort) {
+            val socket = ServerSocket()
+            try {
+                socket.reuseAddress = true
+                socket.bind(InetSocketAddress(candidate))
+                return socket
+            } catch (e: BindException) {
+                lastError = e
+                try {
+                    socket.close()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        throw lastError ?: BindException("No available WebDrop port in range $requestedPort..$maxPort")
+    }
+
     fun stopServer() {
         isRunning = false
-        if (activeDisplayUrl == displayUrl || activeDisplayUrl != null) {
+        if (activeDisplayUrl != null) {
             activeDisplayUrl = null
             stopActiveCallback = null
         }
@@ -716,7 +742,8 @@ class WebDropServer(
                     let startTime = Date.now();
                     let uploaded = 0;
 
-                    for (let i = 0; i < files.length; i++) {
+                    try {
+                        for (let i = 0; i < files.length; i++) {
                         const file = files[i];
                         let payload = file;
                         let isEncrypted = false;
@@ -767,11 +794,16 @@ class WebDropServer(
                                 }
                             };
                             xhr.onload = () => {
-                                uploaded++;
-                                playWebChime(659.25, 80, 'sine');
-                                resolve();
+                                if (xhr.status >= 200 && xhr.status < 300) {
+                                    uploaded++;
+                                    playWebChime(659.25, 80, 'sine');
+                                    resolve();
+                                } else {
+                                    reject(new Error('HTTP ' + xhr.status + (xhr.responseText ? ': ' + xhr.responseText : '')));
+                                }
                             };
-                            xhr.onerror = () => reject(new Error('Upload failed'));
+                            xhr.onerror = () => reject(new Error('Network upload failed'));
+                            xhr.onabort = () => reject(new Error('Upload aborted'));
                             xhr.send(payload);
                         });
                     }
@@ -790,6 +822,19 @@ class WebDropServer(
                         document.body.appendChild(toast);
                         setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 400); }, 3500);
                     }, 400);
+                    } catch (err) {
+                        telemetryPercent.textContent = 'Upload failed';
+                        fill.style.width = '0%';
+                        setTimeout(() => {
+                            bar.style.display = 'none';
+                            telemetryRow.style.display = 'none';
+                        }, 1500);
+                        const toast = document.createElement('div');
+                        toast.textContent = '⚠️ ' + (err && err.message ? err.message : 'Upload failed');
+                        toast.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#FF4D6D;color:#FFFFFF;padding:12px 24px;border-radius:999px;font-weight:700;font-size:14px;box-shadow:0 8px 30px rgba(255,77,109,0.4);z-index:9999;transition:all 0.3s ease;';
+                        document.body.appendChild(toast);
+                        setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 400); }, 4500);
+                    }
                 }
             </script>
         </body>

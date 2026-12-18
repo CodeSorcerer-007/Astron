@@ -26,12 +26,44 @@ object CryptoManager {
     private val secureRandom = SecureRandom()
 
     /**
+     * Generates cryptographically strong raw random bytes (e.g., for group encryption keys).
+     */
+    fun generateRandomBytes(byteLength: Int = 32): ByteArray {
+        val bytes = ByteArray(byteLength)
+        secureRandom.nextBytes(bytes)
+        return bytes
+    }
+
+    /**
      * Generates a cryptographically strong random token for session authentication and pairing.
      */
     fun generateSessionToken(byteLength: Int = 16): String {
         val bytes = ByteArray(byteLength)
         secureRandom.nextBytes(bytes)
         return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Computes a lowercase hex SHA-256 digest of a UTF-8 string (e.g., for domain-separated room IDs).
+     */
+    fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val hash = digest.digest(value.toByteArray(Charsets.UTF_8))
+        return hash.joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Derives a 6-digit Short Authentication String (SAS, e.g. "482-915") from an
+     * ECDH-negotiated session key so Sender and Receiver can visually verify absence of MitM.
+     */
+    fun computeSessionSas(key: SecretKey, sessionId: String): String {
+        val tag = computeHmac(key, "Astron-SAS-v1:$sessionId".toByteArray(Charsets.UTF_8))
+        val value = ((tag[0].toInt() and 0x7F) shl 24) or
+            ((tag[1].toInt() and 0xFF) shl 16) or
+            ((tag[2].toInt() and 0xFF) shl 8) or
+            (tag[3].toInt() and 0xFF)
+        val code = value % 1_000_000
+        return "%03d-%03d".format(code / 1000, code % 1000)
     }
 
     /**

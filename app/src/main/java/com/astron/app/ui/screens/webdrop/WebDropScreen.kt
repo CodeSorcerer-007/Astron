@@ -45,18 +45,20 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.astron.app.R
 import com.astron.app.core.model.TransferItem
 import com.astron.app.ui.theme.BorderLight
 import com.astron.app.ui.theme.CanvasLight
@@ -75,11 +77,11 @@ fun WebDropScreen(
     viewModel: WebDropViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val deviceName by viewModel.deviceName.collectAsState()
-    val serverUrl by viewModel.serverUrl.collectAsState()
-    val sessionPin by viewModel.sessionPin.collectAsState()
-    val qrBitmap by viewModel.qrBitmap.collectAsState()
-    val receivedFiles by viewModel.uploadedFiles.collectAsState()
+    val deviceName by viewModel.deviceName.collectAsStateWithLifecycle()
+    val serverUrl by viewModel.serverUrl.collectAsStateWithLifecycle()
+    val sessionPin by viewModel.sessionPin.collectAsStateWithLifecycle()
+    val qrBitmap by viewModel.qrBitmap.collectAsStateWithLifecycle()
+    val receivedFiles by viewModel.uploadedFiles.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         viewModel.startServer(sharedFiles)
@@ -99,12 +101,12 @@ fun WebDropScreen(
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
             topBar = {
                 TopAppBar(
-                    title = { Text("Web Drop", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                    title = { Text(stringResource(R.string.webdrop_title), color = TextPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.btn_back),
                                 tint = TextPrimary
                             )
                         }
@@ -130,7 +132,7 @@ fun WebDropScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = SurfaceLight, contentColor = TextPrimary),
                         border = androidx.compose.foundation.BorderStroke(1.dp, BorderLight)
                     ) {
-                        Text("Close Web Drop", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.webdrop_close), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -147,7 +149,7 @@ fun WebDropScreen(
 
             // Subtitle
             Text(
-                text = "Share with any PC, Mac, iPhone, or Linux browser on your local Wi-Fi without installing an app",
+                text = stringResource(R.string.webdrop_subtitle),
                 color = TextSecondary,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center
@@ -198,13 +200,13 @@ fun WebDropScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Text(
-                        text = "Scan with Camera",
+                        text = stringResource(R.string.webdrop_scan_camera),
                         color = CosmicAccent,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Or open the URL below in any browser on the same Wi-Fi network",
+                        text = stringResource(R.string.webdrop_open_url_hint),
                         color = TextSecondary,
                         fontSize = 11.sp,
                         textAlign = TextAlign.Center,
@@ -276,7 +278,7 @@ fun WebDropScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Access Token: ",
+                            text = stringResource(R.string.webdrop_access_token_prefix),
                             color = TextSecondary,
                             fontSize = 12.sp
                         )
